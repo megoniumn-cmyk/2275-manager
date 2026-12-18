@@ -177,12 +177,24 @@ function RoleMasterContent() {
                     const isMasterRole = roleKey === 'master';
                     const isAdminRole = roleKey === 'admin';
                     
-                    const isRoleMasterPage = page.path === '/role_master';
-                    
-                    // ホーム ('/') と アンケート回答 ('/answer') は全ロール共通で常時アクセス許可＆グレーアウト
-                    const isAlwaysAllowedPage = page.path === '/' || page.path === '/answer';
+                    // ② ホーム、アンケート回答（全ロールでチェック入り・編集不可）
+                    const isAlwaysAllowedPage =
+                      page.path === '/' ||
+                      page.path === '/answer' ||
+                      page.page_name === 'ホーム' ||
+                      page.page_name === 'アンケート回答';
 
-                    // デフォルトのチェック状態と有効/無効
+                    // ③ Web権限（マスター、管理人のみチェック入り・全ユーザー編集不可）
+                    const isWebRolePage =
+                      page.path === '/roles' ||
+                      page.page_name === 'Web権限';
+
+                    // ④ ページアクセス権限（マスターのみチェック入り・全ユーザー編集不可）
+                    const isRoleMasterPage =
+                      page.path === '/role_master' ||
+                      page.page_name === 'ページアクセス権限';
+
+                    // ① 管理人(admin)は上記固定行以外すべて編集可能
                     let isChecked = hasAccess;
                     let isDisabled = false;
 
@@ -192,12 +204,11 @@ function RoleMasterContent() {
                     } else if (isAlwaysAllowedPage) {
                       isChecked = true;
                       isDisabled = true;
+                    } else if (isWebRolePage) {
+                      isChecked = isAdminRole;
+                      isDisabled = true;
                     } else if (isRoleMasterPage) {
                       isChecked = false;
-                      isDisabled = true;
-                    } else if (isAdminRole) {
-                      const isAdminAllowed = page.path === '/' || page.path === '/answer' || page.path === '/roles';
-                      isChecked = isAdminAllowed;
                       isDisabled = true;
                     }
 
@@ -208,7 +219,7 @@ function RoleMasterContent() {
                           checked={isChecked}
                           disabled={isDisabled}
                           onChange={() => handleToggle(roleKey, page.path, hasAccess)}
-                          className="w-4 h-4 accent-cyan-500 cursor-pointer disabled:opacity-50"
+                          className="w-4 h-4 accent-cyan-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         />
                       </td>
                     );
@@ -223,5 +234,4 @@ function RoleMasterContent() {
   );
 }
 
-// ⭕️ これが必須でした！
 export default RoleMasterContent;

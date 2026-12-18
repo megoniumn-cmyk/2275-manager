@@ -17,14 +17,35 @@ type SurveyMaster = {
 
 type MemberData = {
   game_id: string;
+  name?: string;
   nickname?: string;
   fc_level?: string;
   current_power?: string;
   shield_soldier?: string;
   spear_soldier?: string;
   bow_soldier?: string;
+  T12skill_i?: number | null;
+  T12skill_l?: number | null;
+  T12skill_m?: number | null;
   main_game_id?: string;
 };
+
+const SOLDIER_OPTIONS = [
+  'FC10T12',
+  'FC10T11',
+  'FC9T11',
+  'FC8T11',
+  'FC7T11',
+  'FC6T11',
+  'FC5T11',
+  'FC10T10',
+  'FC9T10',
+  'FC8T10',
+  'FC7T10',
+  'FC6T10以下',
+];
+
+const T12_SKILL_OPTIONS = [0, 1, 2, 3];
 
 export default function TalSurveyAnswerPage() {
   const params = useParams();
@@ -35,15 +56,15 @@ export default function TalSurveyAnswerPage() {
   const [dynamicTranslations, setDynamicTranslations] = useState<Record<string, string>>({});
 
   const [survey, setSurvey] = useState<SurveyMaster | null>(null);
-  
+
   // アカウント管理用ステート
   const [availableAccounts, setAvailableAccounts] = useState<MemberData[]>([]);
   const [selectedGameId, setSelectedGameId] = useState<string>('');
-  
+
   const [member, setMember] = useState<MemberData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
-  
+
   const [hasResponded, setHasResponded] = useState<boolean>(false);
   const [isEditing, setIsEditing] = useState<boolean>(false);
 
@@ -55,6 +76,9 @@ export default function TalSurveyAnswerPage() {
   const [shieldSoldier, setShieldSoldier] = useState<string>('FC10T11');
   const [spearSoldier, setSpearSoldier] = useState<string>('FC10T11');
   const [bowSoldier, setBowSoldier] = useState<string>('FC10T11');
+  const [t12SkillI, setT12SkillI] = useState<number>(0);
+  const [t12SkillL, setT12SkillL] = useState<number>(0);
+  const [t12SkillM, setT12SkillM] = useState<number>(0);
   const [vcStatus, setVcStatus] = useState<string>('1');
 
   // 日付ごとの参加予定 (7回分: 初戦日, +2, +4, +6, +8, +10, +12)
@@ -110,7 +134,6 @@ export default function TalSurveyAnswerPage() {
         const allAccounts = [mainMember, ...(subMembers || [])].filter(Boolean);
         setAvailableAccounts(allAccounts);
         setSelectedGameId(currentLoginGameId);
-
       } catch (error: any) {
         console.error(error);
       } finally {
@@ -139,7 +162,11 @@ export default function TalSurveyAnswerPage() {
           else setSpearSoldier('FC10T11');
           if (matchedMember.bow_soldier) setBowSoldier(matchedMember.bow_soldier);
           else setBowSoldier('FC10T11');
-          
+
+          setT12SkillI(matchedMember.T12skill_i !== null && matchedMember.T12skill_i !== undefined ? Number(matchedMember.T12skill_i) : 0);
+          setT12SkillL(matchedMember.T12skill_l !== null && matchedMember.T12skill_l !== undefined ? Number(matchedMember.T12skill_l) : 0);
+          setT12SkillM(matchedMember.T12skill_m !== null && matchedMember.T12skill_m !== undefined ? Number(matchedMember.T12skill_m) : 0);
+
           if (matchedMember.current_power) {
             const match = matchedMember.current_power.match(/^([0-9.]+)([BM]?)$/i);
             if (match) {
@@ -153,6 +180,9 @@ export default function TalSurveyAnswerPage() {
           }
         } else {
           setMember({ game_id: selectedGameId });
+          setT12SkillI(0);
+          setT12SkillL(0);
+          setT12SkillM(0);
         }
 
         // 該当アカウントの既存回答を取得
@@ -176,6 +206,16 @@ export default function TalSurveyAnswerPage() {
           if (responseData.bow_soldier) setBowSoldier(responseData.bow_soldier);
           if (responseData.schedule_answers) setScheduleAnswers(responseData.schedule_answers);
 
+          if (responseData.snapshot_t12skill_i !== null && responseData.snapshot_t12skill_i !== undefined) {
+            setT12SkillI(Number(responseData.snapshot_t12skill_i));
+          }
+          if (responseData.snapshot_t12skill_l !== null && responseData.snapshot_t12skill_l !== undefined) {
+            setT12SkillL(Number(responseData.snapshot_t12skill_l));
+          }
+          if (responseData.snapshot_t12skill_m !== null && responseData.snapshot_t12skill_m !== undefined) {
+            setT12SkillM(Number(responseData.snapshot_t12skill_m));
+          }
+
           if (responseData.current_power) {
             const match = responseData.current_power.match(/^([0-9.]+)([BM]?)$/i);
             if (match) {
@@ -193,7 +233,6 @@ export default function TalSurveyAnswerPage() {
           setScheduleAnswers({ 0: '1', 1: '1', 2: '1', 3: '1', 4: '1', 5: '1', 6: '1' });
           setVcStatus('1');
         }
-
       } catch (error) {
         console.error(error);
       }
@@ -246,7 +285,10 @@ export default function TalSurveyAnswerPage() {
       "③ VC参加不可",
       "総力を入力してください。",
       "例: 1.1",
-      "兵士Lvを回答してください（SvS当日までに解放する場合は、解放予定後の兵士Lvで回答）",
+      "兵士Lvを回答してください（SvS当日までに解放する場合は解放予定後で回答）",
+      "注意）FC10T12については最低でも3部隊分の兵士数を確保してください。",
+      "過去の回答でFC10T12を選択している場合、設問は表示されません。",
+      "T12スキルのLvを回答してください。（SvS当日までに解放する場合は解放予定後で回答）",
       "保存中...",
       "回答を更新する",
       "回答を送信する",
@@ -327,7 +369,25 @@ export default function TalSurveyAnswerPage() {
 
   const isExpired = survey ? new Date() > new Date(survey.deadline) : false;
 
-  const isAllFc10T11 = shieldSoldier === 'FC10T11' && spearSoldier === 'FC10T11' && bowSoldier === 'FC10T11';
+  // ③ 過去の回答で盾・槍・弓全種がFC10T12の時のみ兵士Lv設問を非表示
+  const allPastAreT12 =
+    member?.shield_soldier === 'FC10T12' &&
+    member?.spear_soldier === 'FC10T12' &&
+    member?.bow_soldier === 'FC10T12';
+
+  // ② 盾・槍・弓でFC10T12を1つでも選んだか判定
+  const hasShieldT12 = shieldSoldier === 'FC10T12';
+  const hasSpearT12 = spearSoldier === 'FC10T12';
+  const hasBowT12 = bowSoldier === 'FC10T12';
+  const anySoldierT12 = hasShieldT12 || hasSpearT12 || hasBowT12;
+
+  // ② 盾槍弓のスキルすべてが3の時のみ設問非表示にする
+  const allSkillsAreMax3 =
+    Number(t12SkillI) === 3 &&
+    Number(t12SkillL) === 3 &&
+    Number(t12SkillM) === 3;
+
+  const showT12SkillQuestion = anySoldierT12 && !allSkillsAreMax3;
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -349,10 +409,14 @@ export default function TalSurveyAnswerPage() {
 
       const finalFcLevel = member?.fc_level === 'FC10' ? 'FC10' : fcLevel;
       const finalPower = fullPower || member?.current_power || null;
-      
-      const finalShield = isAllFc10T11 ? 'FC10T11' : shieldSoldier;
-      const finalSpear = isAllFc10T11 ? 'FC10T11' : spearSoldier;
-      const finalBow = isAllFc10T11 ? 'FC10T11' : bowSoldier;
+
+      const finalShield = member?.shield_soldier === 'FC10T12' ? 'FC10T12' : shieldSoldier;
+      const finalSpear = member?.spear_soldier === 'FC10T12' ? 'FC10T12' : spearSoldier;
+      const finalBow = member?.bow_soldier === 'FC10T12' ? 'FC10T12' : bowSoldier;
+
+      const finalSkillI = finalShield === 'FC10T12' ? Number(t12SkillI) : null;
+      const finalSkillL = finalSpear === 'FC10T12' ? Number(t12SkillL) : null;
+      const finalSkillM = finalBow === 'FC10T12' ? Number(t12SkillM) : null;
 
       if (entryStatus === 'yes') {
         const memberUpdatePayload: any = {
@@ -360,6 +424,9 @@ export default function TalSurveyAnswerPage() {
           shield_soldier: finalShield,
           spear_soldier: finalSpear,
           bow_soldier: finalBow,
+          T12skill_i: finalSkillI,
+          T12skill_l: finalSkillL,
+          T12skill_m: finalSkillM,
         };
         if (finalPower) {
           memberUpdatePayload.current_power = finalPower;
@@ -385,6 +452,9 @@ export default function TalSurveyAnswerPage() {
         spear_soldier: entryStatus === 'yes' ? finalSpear : null,
         bow_soldier: entryStatus === 'yes' ? finalBow : null,
         current_power: entryStatus === 'yes' ? finalPower : null,
+        snapshot_t12skill_i: entryStatus === 'yes' ? finalSkillI : null,
+        snapshot_t12skill_l: entryStatus === 'yes' ? finalSkillL : null,
+        snapshot_t12skill_m: entryStatus === 'yes' ? finalSkillM : null,
       };
 
       const { data: upsertData, error: surveyResponseError } = await supabase
@@ -399,7 +469,6 @@ export default function TalSurveyAnswerPage() {
       setHasResponded(true);
       setIsEditing(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-
     } catch (error: any) {
       console.error(error);
       alert(`送信エラー: ${error.message || '不明なエラー'}`);
@@ -458,7 +527,10 @@ export default function TalSurveyAnswerPage() {
       if (text === "③ VC参加不可") return "③ No VC available";
       if (text === "総力を入力してください。") return "Please enter your power.";
       if (text === "例: 1.1") return "e.g., 1.1";
-      if (text === "兵士Lvを回答してください（SvS当日までに解放する場合は、解放予定後の兵士Lvで回答）") return "Please answer your Soldier Lv (if unlocking before SvS day, answer based on expected unlock)";
+      if (text === "兵士Lvを回答してください（SvS当日までに解放する場合は解放予定後で回答）") return "Please answer your Soldier Lv (if unlocking before SvS day, answer based on expected unlock)";
+      if (text === "注意）FC10T12については最低でも3部隊分の兵士数を確保してください。") return "Note) For FC10T12, please secure troops for at least 3 marches.";
+      if (text === "過去の回答でFC10T12を選択している場合、設問は表示されません。") return "This question is not displayed if FC10T12 was selected previously.";
+      if (text === "T12スキルのLvを回答してください。（SvS当日までに解放する場合は解放予定後で回答）") return "Please answer your T12 Skill Lv (if unlocking before SvS day, answer based on expected unlock)";
       if (text === "保存中...") return "Saving...";
       if (text === "回答を更新する") return "Update Response";
       if (text === "回答を送信する") return "Submit Response";
@@ -505,7 +577,7 @@ export default function TalSurveyAnswerPage() {
   };
 
   const getScheduleLabel = (val: string) => {
-    switch(val) {
+    switch (val) {
       case '1': return lang === 'en' ? '① Full 12/14' : '① 21/23時フル';
       case '2': return lang === 'en' ? '② 12 only' : '② 21時のみ';
       case '3': return lang === 'en' ? '③ 12 only' : '③ 23時のみ';
@@ -516,7 +588,7 @@ export default function TalSurveyAnswerPage() {
   };
 
   const getVcLabel = (status: string) => {
-    switch(status) {
+    switch (status) {
       case '1': return t('① 全部VC参加可能');
       case '2': return t('② 一部VC参加不可');
       case '3': return t('③ VC参加不可');
@@ -524,16 +596,18 @@ export default function TalSurveyAnswerPage() {
     }
   };
 
+  const loggedInGameId = typeof window !== 'undefined' ? localStorage.getItem('logged_in_game_id') : null;
+
   return (
     <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col flex-1 w-full">
       <main className="flex-1 max-w-[1000px] mx-auto p-6 w-full space-y-6 flex flex-col">
-        
+
         <div className="bg-[#151c2c] border border-slate-800 rounded-xl p-6 shadow-xl space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
               <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                isExpired 
-                  ? 'bg-rose-950 text-rose-400 border-rose-800/50' 
+                isExpired
+                  ? 'bg-rose-950 text-rose-400 border-rose-800/50'
                   : 'bg-cyan-950 text-cyan-400 border-cyan-800/50'
               }`}>
                 {isExpired ? t("受付終了") : t("受付中")}
@@ -591,11 +665,18 @@ export default function TalSurveyAnswerPage() {
                 onChange={(e) => setSelectedGameId(e.target.value)}
                 className="bg-[#0b0f19] border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500"
               >
-                {availableAccounts.map((acc) => (
-                  <option key={acc.game_id} value={acc.game_id}>
-                    {acc.game_id} {acc.nickname ? `(${acc.nickname})` : ''} {acc.main_game_id ? '[Sub]' : '[Main]'}
-                  </option>
-                ))}
+                {availableAccounts.map((acc) => {
+                  const accountName = acc.name || acc.nickname || '';
+                  const isMain = acc.game_id === loggedInGameId || (!acc.main_game_id && availableAccounts[0]?.game_id === acc.game_id);
+                  const roleTag = isMain
+                    ? (lang === 'en' ? '[Main]' : '[メイン]')
+                    : (lang === 'en' ? '[Sub]' : '[サブ]');
+                  return (
+                    <option key={acc.game_id} value={acc.game_id}>
+                      {accountName ? `${accountName} (${acc.game_id})` : acc.game_id} {roleTag}
+                    </option>
+                  );
+                })}
               </select>
             </div>
           )}
@@ -676,25 +757,35 @@ export default function TalSurveyAnswerPage() {
                       </div>
                     </div>
 
-                    {!(savedResponse?.shield_soldier === 'FC10T11' && savedResponse?.spear_soldier === 'FC10T11' && savedResponse?.bow_soldier === 'FC10T11') && (
-                      <div className="bg-[#0b0f19] border border-slate-800 p-4 rounded-xl space-y-2 md:col-span-2">
-                        <span className="text-slate-400">{t("兵士Lv")}</span>
-                        <div className="grid grid-cols-3 gap-2 text-white">
-                          <div className="bg-[#151c2c] p-2 rounded border border-slate-700">
-                            <span className="text-[10px] text-slate-400 block">{t("盾兵")}</span>
-                            <span className="font-semibold">{savedResponse?.shield_soldier || '-'}</span>
-                          </div>
-                          <div className="bg-[#151c2c] p-2 rounded border border-slate-700">
-                            <span className="text-[10px] text-slate-400 block">{t("槍兵")}</span>
-                            <span className="font-semibold">{savedResponse?.spear_soldier || '-'}</span>
-                          </div>
-                          <div className="bg-[#151c2c] p-2 rounded border border-slate-700">
-                            <span className="text-[10px] text-slate-400 block">{t("弓兵")}</span>
-                            <span className="font-semibold">{savedResponse?.bow_soldier || '-'}</span>
-                          </div>
+                    <div className="bg-[#0b0f19] border border-slate-800 p-4 rounded-xl space-y-2 md:col-span-2">
+                      <span className="text-slate-400">{t("兵士Lv")}</span>
+                      <div className="grid grid-cols-3 gap-2 text-white">
+                        <div className="bg-[#151c2c] p-2 rounded border border-slate-700">
+                          <span className="text-[10px] text-slate-400 block">{t("盾兵")}</span>
+                          <span className="font-semibold">
+                            {savedResponse?.shield_soldier
+                              ? `${savedResponse.shield_soldier}${savedResponse.shield_soldier === 'FC10T12' ? ` (Lv.${t12SkillI})` : ''}`
+                              : '-'}
+                          </span>
+                        </div>
+                        <div className="bg-[#151c2c] p-2 rounded border border-slate-700">
+                          <span className="text-[10px] text-slate-400 block">{t("槍兵")}</span>
+                          <span className="font-semibold">
+                            {savedResponse?.spear_soldier
+                              ? `${savedResponse.spear_soldier}${savedResponse.spear_soldier === 'FC10T12' ? ` (Lv.${t12SkillL})` : ''}`
+                              : '-'}
+                          </span>
+                        </div>
+                        <div className="bg-[#151c2c] p-2 rounded border border-slate-700">
+                          <span className="text-[10px] text-slate-400 block">{t("弓兵")}</span>
+                          <span className="font-semibold">
+                            {savedResponse?.bow_soldier
+                              ? `${savedResponse.bow_soldier}${savedResponse.bow_soldier === 'FC10T12' ? ` (Lv.${t12SkillM})` : ''}`
+                              : '-'}
+                          </span>
                         </div>
                       </div>
-                    )}
+                    </div>
                   </>
                 )}
               </div>
@@ -703,7 +794,7 @@ export default function TalSurveyAnswerPage() {
         ) : (
           <div className="border border-slate-800 rounded-xl bg-[#151c2c] shadow-xl p-6">
             <form onSubmit={handleSubmit} className="space-y-8">
-              
+
               <div className="flex items-center justify-between bg-[#0b0f19] border border-slate-800 p-4 rounded-xl text-xs">
                 <div>
                   <span className="text-slate-400">{t("回答中のゲームID: ")}</span>
@@ -894,55 +985,124 @@ export default function TalSurveyAnswerPage() {
                     </div>
                   </div>
 
-                  <div className="space-y-4 pt-4 border-t border-slate-800">
-                    <label className="block text-xs font-semibold text-slate-200">
-                      {t("兵士Lvを回答してください（SvS当日までに解放する場合は、解放予定後の兵士Lvで回答）")}
-                    </label>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-[#0b0f19] p-4 rounded-xl border border-slate-800">
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-semibold text-slate-300 block">{t("盾兵")}</span>
-                        <select
-                          disabled={isExpired || isAllFc10T11}
-                          value={shieldSoldier}
-                          onChange={(e) => setShieldSoldier(e.target.value)}
-                          className="w-full bg-[#151c2c] border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40"
-                        >
-                          <option value="FC10T11">FC10T11 (T11解放)</option>
-                          <option value="T10">T10</option>
-                          <option value="T9">T9以下</option>
-                        </select>
+                  {!allPastAreT12 && (
+                    <div className="space-y-4 pt-4 border-t border-slate-800">
+                      <div className="space-y-1">
+                        <label className="block text-xs font-semibold text-slate-200">
+                          {t("兵士Lvを回答してください（SvS当日までに解放する場合は解放予定後で回答）")}
+                        </label>
+                        <p className="text-[11px] text-amber-300/90">
+                          {t("注意）FC10T12については最低でも3部隊分の兵士数を確保してください。")}
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          {t("過去の回答でFC10T12を選択している場合、設問は表示されません。")}
+                        </p>
                       </div>
 
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-semibold text-slate-300 block">{t("槍兵")}</span>
-                        <select
-                          disabled={isExpired || isAllFc10T11}
-                          value={spearSoldier}
-                          onChange={(e) => setSpearSoldier(e.target.value)}
-                          className="w-full bg-[#151c2c] border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40"
-                        >
-                          <option value="FC10T11">FC10T11 (T11解放)</option>
-                          <option value="T10">T10</option>
-                          <option value="T9">T9以下</option>
-                        </select>
-                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-[#0b0f19] p-4 rounded-xl border border-slate-800">
+                        <div className="space-y-1.5">
+                          <span className="text-[11px] font-semibold text-slate-300 block">{t("盾兵")}</span>
+                          <select
+                            disabled={isExpired}
+                            value={shieldSoldier}
+                            onChange={(e) => setShieldSoldier(e.target.value)}
+                            className="w-full bg-[#151c2c] border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40"
+                          >
+                            {SOLDIER_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>{opt}</option>
+                            ))}
+                          </select>
+                        </div>
 
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-semibold text-slate-300 block">{t("弓兵")}</span>
-                        <select
-                          disabled={isExpired || isAllFc10T11}
-                          value={bowSoldier}
-                          onChange={(e) => setBowSoldier(e.target.value)}
-                          className="w-full bg-[#151c2c] border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40"
-                        >
-                          <option value="FC10T11">FC10T11 (T11解放)</option>
-                          <option value="T10">T10</option>
-                          <option value="T9">T9以下</option>
-                        </select>
+                        <div className="space-y-1.5">
+                          <span className="text-[11px] font-semibold text-slate-300 block">{t("槍兵")}</span>
+                          <select
+                            disabled={isExpired}
+                            value={spearSoldier}
+                            onChange={(e) => setSpearSoldier(e.target.value)}
+                            className="w-full bg-[#151c2c] border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40"
+                          >
+                            {SOLDIER_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>{opt}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <span className="text-[11px] font-semibold text-slate-300 block">{t("弓兵")}</span>
+                          <select
+                            disabled={isExpired}
+                            value={bowSoldier}
+                            onChange={(e) => setBowSoldier(e.target.value)}
+                            className="w-full bg-[#151c2c] border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40"
+                          >
+                            {SOLDIER_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>{opt}</option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  )}
+
+                  {showT12SkillQuestion && (
+                    <div className="space-y-4 pt-4 border-t border-slate-800">
+                      <label className="block text-xs font-semibold text-slate-200">
+                        {t("T12スキルのLvを回答してください。（SvS当日までに解放する場合は解放予定後で回答）")}{' '}
+                        <span className="text-rose-400">{t("*回答必須")}</span>
+                      </label>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-[#0b0f19] p-4 rounded-xl border border-cyan-900/40">
+                        {hasShieldT12 && (
+                          <div className="space-y-1.5">
+                            <span className="text-[11px] font-semibold text-slate-300 block">{t("盾兵")}</span>
+                            <select
+                              disabled={isExpired}
+                              value={t12SkillI}
+                              onChange={(e) => setT12SkillI(Number(e.target.value))}
+                              className="w-full bg-[#151c2c] border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40"
+                            >
+                              {T12_SKILL_OPTIONS.map((lv) => (
+                                <option key={lv} value={lv}>{lv}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        {hasSpearT12 && (
+                          <div className="space-y-1.5">
+                            <span className="text-[11px] font-semibold text-slate-300 block">{t("槍兵")}</span>
+                            <select
+                              disabled={isExpired}
+                              value={t12SkillL}
+                              onChange={(e) => setT12SkillL(Number(e.target.value))}
+                              className="w-full bg-[#151c2c] border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40"
+                            >
+                              {T12_SKILL_OPTIONS.map((lv) => (
+                                <option key={lv} value={lv}>{lv}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        {hasBowT12 && (
+                          <div className="space-y-1.5">
+                            <span className="text-[11px] font-semibold text-slate-300 block">{t("弓兵")}</span>
+                            <select
+                              disabled={isExpired}
+                              value={t12SkillM}
+                              onChange={(e) => setT12SkillM(Number(e.target.value))}
+                              className="w-full bg-[#151c2c] border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40"
+                            >
+                              {T12_SKILL_OPTIONS.map((lv) => (
+                                <option key={lv} value={lv}>{lv}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
 

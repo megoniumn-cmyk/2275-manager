@@ -24,6 +24,9 @@ type Member = {
   shield_soldier?: string | null;
   spear_soldier?: string | null;
   bow_soldier?: string | null;
+  T12skill_i?: number | null;
+  T12skill_l?: number | null;
+  T12skill_m?: number | null;
   status?: string | null;
 };
 
@@ -49,6 +52,14 @@ type SvsResponse = {
   [key: string]: any;
 };
 
+type FtdSnapshotResponse = {
+  game_id: string;
+  survey_id: string;
+  snapshot_t12skill_i?: number | null;
+  snapshot_t12skill_l?: number | null;
+  snapshot_t12skill_m?: number | null;
+};
+
 type ManualInputType = {
   participation_type: string;
   slot_20: boolean;
@@ -65,7 +76,27 @@ type ManualInputType = {
   snapshot_shield_soldier: string;
   snapshot_spear_soldier: string;
   snapshot_bow_soldier: string;
+  t12skill_i: number;
+  t12skill_l: number;
+  t12skill_m: number;
 };
+
+const SOLDIER_OPTIONS = [
+  'FC10T12',
+  'FC10T11',
+  'FC9T11',
+  'FC8T11',
+  'FC7T11',
+  'FC6T11',
+  'FC5T11',
+  'FC10T10',
+  'FC9T10',
+  'FC8T10',
+  'FC7T10',
+  'FC6T10以下',
+];
+
+const T12_SKILL_OPTIONS = [0, 1, 2, 3];
 
 export default function SvsResultPage() {
   const params = useParams();
@@ -74,6 +105,7 @@ export default function SvsResultPage() {
   const [survey, setSurvey] = useState<SurveyMaster | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [responses, setResponses] = useState<SvsResponse[]>([]);
+  const [ftdSnapshots, setFtdSnapshots] = useState<FtdSnapshotResponse[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
   const [activeTab, setActiveTab] = useState<'result' | 'manual'>('result');
@@ -84,7 +116,7 @@ export default function SvsResultPage() {
 
   const [manualAllianceFilter, setManualAllianceFilter] = useState<string>('ALL');
   const [manualDiscordFilter, setManualDiscordFilter] = useState<string>('ALL');
-  const [manualStatusFilter, setManualStatusFilter] = useState<string>('ALL'); // 追加: 回答済み/未回答フィルタ
+  const [manualStatusFilter, setManualStatusFilter] = useState<string>('ALL');
   const [manualSearchKeyword, setManualSearchKeyword] = useState<string>('');
 
   const [editingGameIds, setEditingGameIds] = useState<Record<string, boolean>>({});
@@ -109,7 +141,7 @@ export default function SvsResultPage() {
 
       const { data: memberData, error: memberError } = await supabase
         .from('members')
-        .select('game_id, name, alliance, leader, discord_id, current_power, fc_level, shield_soldier, spear_soldier, bow_soldier, status');
+        .select('game_id, name, alliance, leader, discord_id, current_power, fc_level, shield_soldier, spear_soldier, bow_soldier, T12skill_i, T12skill_l, T12skill_m, status');
       if (memberError) throw memberError;
       if (memberData) setMembers(memberData);
 
@@ -120,6 +152,13 @@ export default function SvsResultPage() {
       if (responseError) throw responseError;
       if (responseData) setResponses(responseData as SvsResponse[]);
 
+      const { data: ftdData, error: ftdError } = await supabase
+        .from('survey_responses_ftd')
+        .select('game_id, survey_id, snapshot_t12skill_i, snapshot_t12skill_l, snapshot_t12skill_m')
+        .eq('survey_id', surveyId);
+      if (!ftdError && ftdData) {
+        setFtdSnapshots(ftdData as FtdSnapshotResponse[]);
+      }
     } catch (err) {
       console.error('データ取得エラー詳細:', err);
     } finally {
@@ -136,7 +175,43 @@ export default function SvsResultPage() {
     members.forEach((m) => {
       if (m.game_id) {
         const existingResp = responses.find((r) => r.game_id === m.game_id);
-        
+        const existingFtd = ftdSnapshots.find((f) => f.game_id === m.game_id);
+
+        const shieldVal = existingResp?.snapshot_shield_soldier
+          ? String(existingResp.snapshot_shield_soldier)
+          : m.shield_soldier
+            ? String(m.shield_soldier)
+            : 'FC6T10以下';
+        const spearVal = existingResp?.snapshot_spear_soldier
+          ? String(existingResp.snapshot_spear_soldier)
+          : m.spear_soldier
+            ? String(m.spear_soldier)
+            : 'FC6T10以下';
+        const bowVal = existingResp?.snapshot_bow_soldier
+          ? String(existingResp.snapshot_bow_soldier)
+          : m.bow_soldier
+            ? String(m.bow_soldier)
+            : 'FC6T10以下';
+
+        const rawSkillI =
+          existingFtd?.snapshot_t12skill_i !== null && existingFtd?.snapshot_t12skill_i !== undefined
+            ? Number(existingFtd.snapshot_t12skill_i)
+            : m.T12skill_i !== null && m.T12skill_i !== undefined
+              ? Number(m.T12skill_i)
+              : 0;
+        const rawSkillL =
+          existingFtd?.snapshot_t12skill_l !== null && existingFtd?.snapshot_t12skill_l !== undefined
+            ? Number(existingFtd.snapshot_t12skill_l)
+            : m.T12skill_l !== null && m.T12skill_l !== undefined
+              ? Number(m.T12skill_l)
+              : 0;
+        const rawSkillM =
+          existingFtd?.snapshot_t12skill_m !== null && existingFtd?.snapshot_t12skill_m !== undefined
+            ? Number(existingFtd.snapshot_t12skill_m)
+            : m.T12skill_m !== null && m.T12skill_m !== undefined
+              ? Number(m.T12skill_m)
+              : 0;
+
         initialInputs[m.game_id] = {
           participation_type: existingResp ? String(existingResp.participation_type || '') : '',
           slot_20: existingResp ? !!existingResp.slot_20 : false,
@@ -150,14 +225,17 @@ export default function SvsResultPage() {
           vc_memo: existingResp?.vc_memo ? String(existingResp.vc_memo) : '',
           snapshot_fc_level: existingResp?.snapshot_fc_level ? String(existingResp.snapshot_fc_level) : (m.fc_level ? String(m.fc_level) : 'FC6以下'),
           snapshot_power: existingResp?.snapshot_power ? String(existingResp.snapshot_power) : (m.current_power ? String(m.current_power) : ''),
-          snapshot_shield_soldier: existingResp?.snapshot_shield_soldier ? String(existingResp.snapshot_shield_soldier) : (m.shield_soldier ? String(m.shield_soldier) : 'FC6T10以下'),
-          snapshot_spear_soldier: existingResp?.snapshot_spear_soldier ? String(existingResp.snapshot_spear_soldier) : (m.spear_soldier ? String(m.spear_soldier) : 'FC6T10以下'),
-          snapshot_bow_soldier: existingResp?.snapshot_bow_soldier ? String(existingResp.snapshot_bow_soldier) : (m.bow_soldier ? String(m.bow_soldier) : 'FC6T10以下'),
+          snapshot_shield_soldier: shieldVal,
+          snapshot_spear_soldier: spearVal,
+          snapshot_bow_soldier: bowVal,
+          t12skill_i: shieldVal === 'FC10T12' ? rawSkillI : 0,
+          t12skill_l: spearVal === 'FC10T12' ? rawSkillL : 0,
+          t12skill_m: bowVal === 'FC10T12' ? rawSkillM : 0,
         };
       }
     });
     setManualInputs(initialInputs);
-  }, [members, responses]);
+  }, [members, responses, ftdSnapshots]);
 
   const hasValidDiscordId = (discordId?: string | null): boolean => {
     if (!discordId) return false;
@@ -259,7 +337,7 @@ export default function SvsResultPage() {
   }, [answeredMembers]);
 
   const getParticipationLabel = (type: string | number | undefined) => {
-    switch(String(type)) {
+    switch (String(type)) {
       case '1': return '① フル参加(移転込)';
       case '2': return '② フル参加(戦闘のみ)';
       case '3': return '③ 途中参加';
@@ -276,13 +354,12 @@ export default function SvsResultPage() {
   ) => {
     return list.filter((item) => {
       const matchAlliance = allianceFilter === 'ALL' || item.alliance === allianceFilter;
-      
+
       let matchType = true;
       if (typeFilter && typeFilter !== 'ALL' && 'response_data' in item) {
         matchType = String(item.response_data?.participation_type) === typeFilter;
       }
 
-      // 安全に小文字化して検索（null対策）
       const keyword = (keywordFilter || '').toLowerCase();
       const nameStr = (item.name || '').toLowerCase();
       const idStr = (item.game_id || '').toLowerCase();
@@ -298,16 +375,15 @@ export default function SvsResultPage() {
 
   const filteredAnswered = useMemo(() => filterList(answeredMembers, selectedAlliance, searchKeyword, selectedParticipationType), [answeredMembers, selectedAlliance, searchKeyword, selectedParticipationType]);
   const filteredUnvotedTab1 = useMemo(() => filterList(unvotedMembers, selectedAlliance, searchKeyword), [unvotedMembers, selectedAlliance, searchKeyword]);
-  
-  // 手動登録タブ用のフィルタリング（回答済み/未回答フィルターを追加）
+
   const filteredManualList = useMemo(() => {
     const allTargetMembers = members.filter((m) => !(m.status && m.status.toLowerCase() === 'left'));
-    
+
     return allTargetMembers.filter((item) => {
       const matchAlliance = manualAllianceFilter === 'ALL' || item.alliance === manualAllianceFilter;
-      
+
       const isValid = hasValidDiscordId(item.discord_id);
-      const matchDiscord = 
+      const matchDiscord =
         manualDiscordFilter === 'ALL' ||
         (manualDiscordFilter === 'HAS_DISCORD' && isValid) ||
         (manualDiscordFilter === 'NO_DISCORD' && !isValid);
@@ -320,7 +396,6 @@ export default function SvsResultPage() {
         matchStatus = !isAnswered;
       }
 
-      // 安全に小文字化して検索（null対策）
       const keyword = (manualSearchKeyword || '').toLowerCase();
       const nameStr = (item.name || '').toLowerCase();
       const idStr = (item.game_id || '').toLowerCase();
@@ -400,7 +475,7 @@ export default function SvsResultPage() {
       });
 
       if (!res.ok) throw new Error('通知の送信に失敗しました');
-      
+
       alert('Discord通知の送信リクエストが完了しました！');
     } catch (err) {
       console.error(err);
@@ -447,6 +522,9 @@ export default function SvsResultPage() {
           snapshot_shield_soldier: 'FC6T10以下',
           snapshot_spear_soldier: 'FC6T10以下',
           snapshot_bow_soldier: 'FC6T10以下',
+          t12skill_i: 0,
+          t12skill_l: 0,
+          t12skill_m: 0,
         }),
         participation_type: val,
         slot_20: s20,
@@ -457,6 +535,45 @@ export default function SvsResultPage() {
         slot_25: s25,
       },
     }));
+  };
+
+  const handleSoldierChange = (
+    gameId: string,
+    soldierField: 'snapshot_shield_soldier' | 'snapshot_spear_soldier' | 'snapshot_bow_soldier',
+    skillField: 't12skill_i' | 't12skill_l' | 't12skill_m',
+    newVal: string
+  ) => {
+    setManualInputs((prev) => {
+      const current = prev[gameId] || {
+        participation_type: '',
+        slot_20: false,
+        slot_21: false,
+        slot_22: false,
+        slot_23: false,
+        slot_24: false,
+        slot_25: false,
+        time_slot_memo: '',
+        vc_status: '',
+        vc_memo: '',
+        snapshot_fc_level: 'FC6以下',
+        snapshot_power: '',
+        snapshot_shield_soldier: 'FC6T10以下',
+        snapshot_spear_soldier: 'FC6T10以下',
+        snapshot_bow_soldier: 'FC6T10以下',
+        t12skill_i: 0,
+        t12skill_l: 0,
+        t12skill_m: 0,
+      };
+
+      return {
+        ...prev,
+        [gameId]: {
+          ...current,
+          [soldierField]: newVal,
+          [skillField]: newVal === 'FC10T12' ? current[skillField] : 0,
+        },
+      };
+    });
   };
 
   const handleSaveRow = async (gameId: string) => {
@@ -470,6 +587,14 @@ export default function SvsResultPage() {
 
     setSavingGameId(gameId);
     try {
+      const shieldVal = inputData.snapshot_shield_soldier || 'FC6T10以下';
+      const spearVal = inputData.snapshot_spear_soldier || 'FC6T10以下';
+      const bowVal = inputData.snapshot_bow_soldier || 'FC6T10以下';
+
+      const skillI = shieldVal === 'FC10T12' ? Number(inputData.t12skill_i ?? 0) : null;
+      const skillL = spearVal === 'FC10T12' ? Number(inputData.t12skill_l ?? 0) : null;
+      const skillM = bowVal === 'FC10T12' ? Number(inputData.t12skill_m ?? 0) : null;
+
       const responsePayload = {
         survey_id: surveyId,
         survey_type: 'svs',
@@ -486,9 +611,9 @@ export default function SvsResultPage() {
         vc_memo: inputData.vc_memo || '',
         snapshot_fc_level: inputData.snapshot_fc_level || 'FC6以下',
         snapshot_power: inputData.snapshot_power || '',
-        snapshot_shield_soldier: inputData.snapshot_shield_soldier || 'FC6T10以下',
-        snapshot_spear_soldier: inputData.snapshot_spear_soldier || 'FC6T10以下',
-        snapshot_bow_soldier: inputData.snapshot_bow_soldier || 'FC6T10以下',
+        snapshot_shield_soldier: shieldVal,
+        snapshot_spear_soldier: spearVal,
+        snapshot_bow_soldier: bowVal,
       };
 
       const { error: respError } = await supabase
@@ -500,9 +625,12 @@ export default function SvsResultPage() {
       const memberUpdatePayload = {
         fc_level: inputData.snapshot_fc_level || 'FC6以下',
         current_power: inputData.snapshot_power || '',
-        shield_soldier: inputData.snapshot_shield_soldier || 'FC6T10以下',
-        spear_soldier: inputData.snapshot_spear_soldier || 'FC6T10以下',
-        bow_soldier: inputData.snapshot_bow_soldier || 'FC6T10以下',
+        shield_soldier: shieldVal,
+        spear_soldier: spearVal,
+        bow_soldier: bowVal,
+        T12skill_i: skillI,
+        T12skill_l: skillL,
+        T12skill_m: skillM,
       };
 
       const { error: memberError } = await supabase
@@ -514,9 +642,25 @@ export default function SvsResultPage() {
         console.warn('membersテーブルの更新に失敗しました:', memberError);
       }
 
+      const ftdSnapshotPayload = {
+        survey_id: surveyId,
+        game_id: gameId,
+        snapshot_t12skill_i: skillI,
+        snapshot_t12skill_l: skillL,
+        snapshot_t12skill_m: skillM,
+      };
+
+      const { error: ftdError } = await supabase
+        .from('survey_responses_ftd')
+        .upsert(ftdSnapshotPayload, { onConflict: 'survey_id,game_id' });
+
+      if (ftdError) {
+        throw ftdError;
+      }
+
       const targetMember = members.find((m) => m.game_id === gameId);
       alert(`${targetMember?.name || gameId} さんの回答を保存しました！`);
-      
+
       setEditingGameIds((prev) => ({ ...prev, [gameId]: false }));
       await fetchData();
     } catch (err: any) {
@@ -574,6 +718,9 @@ export default function SvsResultPage() {
           snapshot_shield_soldier: 'FC6T10以下',
           snapshot_spear_soldier: 'FC6T10以下',
           snapshot_bow_soldier: 'FC6T10以下',
+          t12skill_i: 0,
+          t12skill_l: 0,
+          t12skill_m: 0,
         }),
         [field]: value,
       },
@@ -882,7 +1029,6 @@ export default function SvsResultPage() {
                   </select>
                 </div>
 
-                {/* 追加: 回答済み/未回答フィルター */}
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-slate-400 shrink-0">回答状態:</span>
                   <select
@@ -909,7 +1055,7 @@ export default function SvsResultPage() {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse min-w-[1250px]">
+              <table className="w-full text-left text-xs border-collapse min-w-[1380px]">
                 <thead>
                   <tr className="border-b border-slate-800 text-slate-400 bg-[#0b0f19]">
                     <th className="p-3 font-semibold w-48">メンバー名 / 同盟 / 状態</th>
@@ -920,14 +1066,15 @@ export default function SvsResultPage() {
                     <th className="p-3 font-semibold w-36">備考(VC)</th>
                     <th className="p-3 font-semibold w-28">溶鉱炉 / FC</th>
                     <th className="p-3 font-semibold w-28">総力</th>
-                    <th className="p-3 font-semibold w-36">兵士Lv (盾/槍/弓)</th>
+                    <th className="p-3 font-semibold w-40">兵士Lv (盾/槍/弓)</th>
+                    <th className="p-3 font-semibold w-32">T12スキル (盾/槍/弓)</th>
                     <th className="p-3 font-semibold text-center w-36">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
                   {filteredManualList.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="text-center py-12 text-slate-500">
+                      <td colSpan={11} className="text-center py-12 text-slate-500">
                         該当するメンバーはいません
                       </td>
                     </tr>
@@ -936,6 +1083,7 @@ export default function SvsResultPage() {
                       const rowKey = m.game_id ? `manual-row-${m.game_id}` : `manual-row-idx-${index}`;
                       const isAnswered = answeredGameIds.has(m.game_id);
                       const isEditing = !!editingGameIds[m.game_id];
+                      const isRowEditable = !isAnswered || isEditing;
 
                       const inputState = manualInputs[m.game_id] || {
                         participation_type: '',
@@ -953,7 +1101,15 @@ export default function SvsResultPage() {
                         snapshot_shield_soldier: 'FC6T10以下',
                         snapshot_spear_soldier: 'FC6T10以下',
                         snapshot_bow_soldier: 'FC6T10以下',
+                        t12skill_i: 0,
+                        t12skill_l: 0,
+                        t12skill_m: 0,
                       };
+
+                      const isShieldT12 = inputState.snapshot_shield_soldier === 'FC10T12';
+                      const isSpearT12 = inputState.snapshot_spear_soldier === 'FC10T12';
+                      const isBowT12 = inputState.snapshot_bow_soldier === 'FC10T12';
+
                       const isSaving = savingGameId === m.game_id;
                       const isDeleting = deletingGameId === m.game_id;
 
@@ -1013,7 +1169,7 @@ export default function SvsResultPage() {
                                 { key: 'slot_25', label: '25:00台' },
                               ].map((slotObj) => {
                                 const slotKey = slotObj.key as keyof ManualInputType;
-                                const isDisabled = isAnswered && !isEditing;
+                                const isDisabled = !isRowEditable;
                                 return (
                                   <label key={slotObj.key} className={`flex items-center gap-1 text-slate-300 ${isDisabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}>
                                     <input
@@ -1033,7 +1189,7 @@ export default function SvsResultPage() {
                           <td className="p-3">
                             <input
                               type="text"
-                              disabled={isAnswered && !isEditing}
+                              disabled={!isRowEditable}
                               value={inputState.time_slot_memo ?? ''}
                               onChange={(e) => handleInputChange(m.game_id, 'time_slot_memo', e.target.value)}
                               placeholder="例: 12時半から"
@@ -1063,7 +1219,7 @@ export default function SvsResultPage() {
                           <td className="p-3">
                             <input
                               type="text"
-                              disabled={isAnswered && !isEditing}
+                              disabled={!isRowEditable}
                               value={inputState.vc_memo ?? ''}
                               onChange={(e) => handleInputChange(m.game_id, 'vc_memo', e.target.value)}
                               placeholder="例: 聞き専"
@@ -1092,7 +1248,7 @@ export default function SvsResultPage() {
                           <td className="p-3">
                             <input
                               type="text"
-                              disabled={isAnswered && !isEditing}
+                              disabled={!isRowEditable}
                               value={inputState.snapshot_power ?? ''}
                               onChange={(e) => handleInputChange(m.game_id, 'snapshot_power', e.target.value)}
                               placeholder="110.9M"
@@ -1104,64 +1260,82 @@ export default function SvsResultPage() {
                             <div className="flex items-center gap-1">
                               <span className="text-[10px] text-slate-400 w-6 shrink-0">盾:</span>
                               <select
-                                disabled={isAnswered && !isEditing}
+                                disabled={!isRowEditable}
                                 value={inputState.snapshot_shield_soldier ?? 'FC6T10以下'}
-                                onChange={(e) => handleInputChange(m.game_id, 'snapshot_shield_soldier', e.target.value)}
+                                onChange={(e) => handleSoldierChange(m.game_id, 'snapshot_shield_soldier', 't12skill_i', e.target.value)}
                                 className="bg-[#0b0f19] border border-slate-700 text-slate-200 text-[10px] rounded p-1 outline-none w-full disabled:opacity-70"
                               >
-                                <option value="FC10T11">FC10T11</option>
-                                <option value="FC9T11">FC9T11</option>
-                                <option value="FC8T11">FC8T11</option>
-                                <option value="FC7T11">FC7T11</option>
-                                <option value="FC6T11">FC6T11</option>
-                                <option value="FC5T11">FC5T11</option>
-                                <option value="FC10T10">FC10T10</option>
-                                <option value="FC9T10">FC9T10</option>
-                                <option value="FC8T10">FC8T10</option>
-                                <option value="FC7T10">FC7T10</option>
-                                <option value="FC6T10以下">FC6T10以下</option>
+                                {SOLDIER_OPTIONS.map((opt) => (
+                                  <option key={opt} value={opt}>{opt}</option>
+                                ))}
                               </select>
                             </div>
                             <div className="flex items-center gap-1">
                               <span className="text-[10px] text-slate-400 w-6 shrink-0">槍:</span>
                               <select
-                                disabled={isAnswered && !isEditing}
+                                disabled={!isRowEditable}
                                 value={inputState.snapshot_spear_soldier ?? 'FC6T10以下'}
-                                onChange={(e) => handleInputChange(m.game_id, 'snapshot_spear_soldier', e.target.value)}
+                                onChange={(e) => handleSoldierChange(m.game_id, 'snapshot_spear_soldier', 't12skill_l', e.target.value)}
                                 className="bg-[#0b0f19] border border-slate-700 text-slate-200 text-[10px] rounded p-1 outline-none w-full disabled:opacity-70"
                               >
-                                <option value="FC10T11">FC10T11</option>
-                                <option value="FC9T11">FC9T11</option>
-                                <option value="FC8T11">FC8T11</option>
-                                <option value="FC7T11">FC7T11</option>
-                                <option value="FC6T11">FC6T11</option>
-                                <option value="FC5T11">FC5T11</option>
-                                <option value="FC10T10">FC10T10</option>
-                                <option value="FC9T10">FC9T10</option>
-                                <option value="FC8T10">FC8T10</option>
-                                <option value="FC7T10">FC7T10</option>
-                                <option value="FC6T10以下">FC6T10以下</option>
+                                {SOLDIER_OPTIONS.map((opt) => (
+                                  <option key={opt} value={opt}>{opt}</option>
+                                ))}
                               </select>
                             </div>
                             <div className="flex items-center gap-1">
                               <span className="text-[10px] text-slate-400 w-6 shrink-0">弓:</span>
                               <select
-                                disabled={isAnswered && !isEditing}
+                                disabled={!isRowEditable}
                                 value={inputState.snapshot_bow_soldier ?? 'FC6T10以下'}
-                                onChange={(e) => handleInputChange(m.game_id, 'snapshot_bow_soldier', e.target.value)}
+                                onChange={(e) => handleSoldierChange(m.game_id, 'snapshot_bow_soldier', 't12skill_m', e.target.value)}
                                 className="bg-[#0b0f19] border border-slate-700 text-slate-200 text-[10px] rounded p-1 outline-none w-full disabled:opacity-70"
                               >
-                                <option value="FC10T11">FC10T11</option>
-                                <option value="FC9T11">FC9T11</option>
-                                <option value="FC8T11">FC8T11</option>
-                                <option value="FC7T11">FC7T11</option>
-                                <option value="FC6T11">FC6T11</option>
-                                <option value="FC5T11">FC5T11</option>
-                                <option value="FC10T10">FC10T10</option>
-                                <option value="FC9T10">FC9T10</option>
-                                <option value="FC8T10">FC8T10</option>
-                                <option value="FC7T10">FC7T10</option>
-                                <option value="FC6T10以下">FC6T10以下</option>
+                                {SOLDIER_OPTIONS.map((opt) => (
+                                  <option key={opt} value={opt}>{opt}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </td>
+
+                          <td className="p-3 space-y-1.5">
+                            <div className="flex items-center gap-1">
+                              <span className="text-[10px] text-slate-400 w-6 shrink-0">盾:</span>
+                              <select
+                                disabled={!isRowEditable || !isShieldT12}
+                                value={isShieldT12 ? (inputState.t12skill_i ?? 0) : 0}
+                                onChange={(e) => handleInputChange(m.game_id, 't12skill_i', Number(e.target.value))}
+                                className="bg-[#0b0f19] border border-slate-700 text-slate-200 text-[10px] rounded p-1 outline-none w-full disabled:opacity-40"
+                              >
+                                {T12_SKILL_OPTIONS.map((lv) => (
+                                  <option key={lv} value={lv}>{lv}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <span className="text-[10px] text-slate-400 w-6 shrink-0">槍:</span>
+                              <select
+                                disabled={!isRowEditable || !isSpearT12}
+                                value={isSpearT12 ? (inputState.t12skill_l ?? 0) : 0}
+                                onChange={(e) => handleInputChange(m.game_id, 't12skill_l', Number(e.target.value))}
+                                className="bg-[#0b0f19] border border-slate-700 text-slate-200 text-[10px] rounded p-1 outline-none w-full disabled:opacity-40"
+                              >
+                                {T12_SKILL_OPTIONS.map((lv) => (
+                                  <option key={lv} value={lv}>{lv}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <span className="text-[10px] text-slate-400 w-6 shrink-0">弓:</span>
+                              <select
+                                disabled={!isRowEditable || !isBowT12}
+                                value={isBowT12 ? (inputState.t12skill_m ?? 0) : 0}
+                                onChange={(e) => handleInputChange(m.game_id, 't12skill_m', Number(e.target.value))}
+                                className="bg-[#0b0f19] border border-slate-700 text-slate-200 text-[10px] rounded p-1 outline-none w-full disabled:opacity-40"
+                              >
+                                {T12_SKILL_OPTIONS.map((lv) => (
+                                  <option key={lv} value={lv}>{lv}</option>
+                                ))}
                               </select>
                             </div>
                           </td>

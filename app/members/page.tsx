@@ -20,6 +20,9 @@ export interface Member {
   shield_soldier?: string | null;
   spear_soldier?: string | null;
   bow_soldier?: string | null;
+  T12skill_i?: number | null;
+  T12skill_l?: number | null;
+  T12skill_m?: number | null;
   leader?: boolean;
   power_before_migration?: string;
   current_power?: string;
@@ -92,10 +95,19 @@ const parseBoolean = (val: any): boolean => {
   return false;
 };
 
+const formatSoldierDisplay = (soldier?: string | null, skill?: number | null): string => {
+  if (!soldier || soldier === '' || soldier === '未設定/空欄') return '-';
+  if (soldier === 'FC10T12' && skill !== null && skill !== undefined && String(skill) !== '') {
+    return `${soldier}(${skill})`;
+  }
+  return String(soldier);
+};
+
 export default function MembersPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
 
   const [members, setMembers] = useState<Member[]>([]);
+  const [allianceOptions, setAllianceOptions] = useState<string[]>([]);
   const [profileBannedMap, setProfileBannedMap] = useState<Record<string, boolean>>({});
   const [transferOptions, setTransferOptions] = useState<string[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -131,7 +143,7 @@ export default function MembersPage() {
       .from('members')
       .select('*')
       .order('rank_role', { ascending: true });
-    
+
     if (memberData) {
       const normalized = memberData.map((m) => ({
         ...m,
@@ -141,6 +153,20 @@ export default function MembersPage() {
         is_hidden: parseBoolean(m.is_hidden),
       }));
       setMembers(normalized);
+    }
+
+    const { data: allianceData, error: allianceError } = await supabase
+      .from('alliance_list')
+      .select('alliance, display_order')
+      .order('display_order', { ascending: true });
+
+    if (allianceError) {
+      console.error('同盟マスタの取得に失敗しました:', allianceError.message);
+    } else if (allianceData) {
+      const names = allianceData
+        .map((row) => row.alliance)
+        .filter((name): name is string => typeof name === 'string' && name.trim() !== '');
+      setAllianceOptions(names);
     }
 
     const { data: profileData } = await supabase
@@ -204,6 +230,15 @@ export default function MembersPage() {
   const getMemberValue = (member: Member, key: string): string => {
     if (key === 'work_checked_str') {
       return checkedRows[member.discord_id] ? 'チェックあり' : 'チェックなし';
+    }
+    if (key === 'shield_soldier') {
+      return formatSoldierDisplay(member.shield_soldier, member.T12skill_i);
+    }
+    if (key === 'spear_soldier') {
+      return formatSoldierDisplay(member.spear_soldier, member.T12skill_l);
+    }
+    if (key === 'bow_soldier') {
+      return formatSoldierDisplay(member.bow_soldier, member.T12skill_m);
     }
     if (key === 'is_in_2275_str') {
       return parseBoolean(member.is_in_2275) ? '○' : '-';
@@ -300,19 +335,25 @@ export default function MembersPage() {
     });
 
     return [...result].sort((a, b) => {
-      let aVal: any = 
+      let aVal: any =
         sortKey === 'work_checked_str' ? (checkedRows[a.discord_id] ? 'チェックあり' : 'チェックなし') :
-        sortKey === 'is_in_2275_str' ? (parseBoolean(a.is_in_2275) ? '○' : '-') : 
-        sortKey === 'leader' ? (parseBoolean(a.leader) ? '〇' : '-') : 
+        sortKey === 'shield_soldier' ? formatSoldierDisplay(a.shield_soldier, a.T12skill_i) :
+        sortKey === 'spear_soldier' ? formatSoldierDisplay(a.spear_soldier, a.T12skill_l) :
+        sortKey === 'bow_soldier' ? formatSoldierDisplay(a.bow_soldier, a.T12skill_m) :
+        sortKey === 'is_in_2275_str' ? (parseBoolean(a.is_in_2275) ? '○' : '-') :
+        sortKey === 'leader' ? (parseBoolean(a.leader) ? '〇' : '-') :
         sortKey === 'status' ? (a.status === 'left' ? '除名' : '在籍中') :
         sortKey === 'banned_str' ? ((a.game_id && profileBannedMap[a.game_id]) ? '制限中' : '通常') :
         sortKey === 'main_game_id_name' ? getMainAccountName(a.main_game_id) :
         sortKey === 'updated_at' ? getMemberValue(a, 'updated_at') :
         a[sortKey as keyof Member];
-      let bVal: any = 
+      let bVal: any =
         sortKey === 'work_checked_str' ? (checkedRows[b.discord_id] ? 'チェックあり' : 'チェックなし') :
-        sortKey === 'is_in_2275_str' ? (parseBoolean(b.is_in_2275) ? '○' : '-') : 
-        sortKey === 'leader' ? (parseBoolean(b.leader) ? '〇' : '-') : 
+        sortKey === 'shield_soldier' ? formatSoldierDisplay(b.shield_soldier, b.T12skill_i) :
+        sortKey === 'spear_soldier' ? formatSoldierDisplay(b.spear_soldier, b.T12skill_l) :
+        sortKey === 'bow_soldier' ? formatSoldierDisplay(b.bow_soldier, b.T12skill_m) :
+        sortKey === 'is_in_2275_str' ? (parseBoolean(b.is_in_2275) ? '○' : '-') :
+        sortKey === 'leader' ? (parseBoolean(b.leader) ? '〇' : '-') :
         sortKey === 'status' ? (b.status === 'left' ? '除名' : '在籍中') :
         sortKey === 'banned_str' ? ((b.game_id && profileBannedMap[b.game_id]) ? '制限中' : '通常') :
         sortKey === 'main_game_id_name' ? getMainAccountName(b.main_game_id) :
@@ -400,6 +441,23 @@ export default function MembersPage() {
     e.preventDefault();
     if (!editingMember) return;
 
+    const isShieldT12 = editingMember.shield_soldier === 'FC10T12';
+    const isSpearT12 = editingMember.spear_soldier === 'FC10T12';
+    const isBowT12 = editingMember.bow_soldier === 'FC10T12';
+
+    if (isShieldT12 && (editingMember.T12skill_i === null || editingMember.T12skill_i === undefined || String(editingMember.T12skill_i) === '')) {
+      alert('盾兵でFC10T12を選択した場合は「盾兵T12スキル」を選択してください');
+      return;
+    }
+    if (isSpearT12 && (editingMember.T12skill_l === null || editingMember.T12skill_l === undefined || String(editingMember.T12skill_l) === '')) {
+      alert('槍兵でFC10T12を選択した場合は「槍兵T12スキル」を選択してください');
+      return;
+    }
+    if (isBowT12 && (editingMember.T12skill_m === null || editingMember.T12skill_m === undefined || String(editingMember.T12skill_m) === '')) {
+      alert('弓兵でFC10T12を選択した場合は「弓兵T12スキル」を選択してください');
+      return;
+    }
+
     const payloadToSave = {
       ...editingMember,
       transfer: editingMember.transfer === '' ? undefined : editingMember.transfer,
@@ -409,6 +467,9 @@ export default function MembersPage() {
       shield_soldier: editingMember.shield_soldier === '' ? null : editingMember.shield_soldier,
       spear_soldier: editingMember.spear_soldier === '' ? null : editingMember.spear_soldier,
       bow_soldier: editingMember.bow_soldier === '' ? null : editingMember.bow_soldier,
+      T12skill_i: isShieldT12 && editingMember.T12skill_i !== null && editingMember.T12skill_i !== undefined && String(editingMember.T12skill_i) !== '' ? Number(editingMember.T12skill_i) : null,
+      T12skill_l: isSpearT12 && editingMember.T12skill_l !== null && editingMember.T12skill_l !== undefined && String(editingMember.T12skill_l) !== '' ? Number(editingMember.T12skill_l) : null,
+      T12skill_m: isBowT12 && editingMember.T12skill_m !== null && editingMember.T12skill_m !== undefined && String(editingMember.T12skill_m) !== '' ? Number(editingMember.T12skill_m) : null,
       power_before_migration: (editingMember.power_before_migration === '' || editingMember.power_before_migration === null || editingMember.power_before_migration === undefined) ? null : editingMember.power_before_migration,
       is_in_2275: parseBoolean(editingMember.is_in_2275),
       leader: parseBoolean(editingMember.leader),
@@ -435,8 +496,8 @@ export default function MembersPage() {
     }
 
     if (!existingRecord && (!editingMember.discord_id || editingMember.discord_id.startsWith('temp_'))) {
-      payloadToSave.discord_id = editingMember.game_id 
-        ? `no_discord_gameid_${editingMember.game_id}` 
+      payloadToSave.discord_id = editingMember.game_id
+        ? `no_discord_gameid_${editingMember.game_id}`
         : `temp_${Math.random().toString(36).substring(2, 11)}`;
     }
 
@@ -493,11 +554,9 @@ export default function MembersPage() {
     fetchData();
   };
 
-  // メンバー削除処理
   const handleDeleteMember = async () => {
     if (!editingMember) return;
-    
-    // 新規登録中のデータ（temp_で始まる）の場合は単にモーダルを閉じる
+
     if (editingMember.discord_id && editingMember.discord_id.startsWith('temp_')) {
       setEditingMember(null);
       return;
@@ -508,7 +567,6 @@ export default function MembersPage() {
 
     let error = null;
 
-    // discord_idがある場合は discord_id で削除を試みる
     if (editingMember.discord_id) {
       const res = await supabase
         .from('members')
@@ -517,7 +575,6 @@ export default function MembersPage() {
       error = res.error;
     }
 
-    // もし discord_id で消せない、またはエラーになった場合かつ game_id があれば game_id でも削除を試みる
     if ((error || !editingMember.discord_id) && editingMember.game_id) {
       const res = await supabase
         .from('members')
@@ -565,7 +622,7 @@ export default function MembersPage() {
         alert('membersテーブルの取得に失敗しました: ' + mError.message);
         return;
       }
-      
+
       if (!memberList || memberList.length === 0) {
         alert('membersテーブルにデータが見つかりませんでした。');
         return;
@@ -575,7 +632,7 @@ export default function MembersPage() {
         .from('profiles')
         .select('game_id')
         .limit(5000);
-      
+
       if (pError) {
         alert('profilesテーブルの取得に失敗しました: ' + pError.message);
         return;
@@ -662,7 +719,7 @@ export default function MembersPage() {
     if (processedMembers.length === 0) return alert('出力するデータがありません');
     const headers = [
       'name', 'alliance', 'game_id', 'main_game_id', 'rank_role', 'fc_level',
-      'shield_soldier', 'spear_soldier', 'bow_soldier', 'leader',
+      'shield_soldier', 'T12skill_i', 'spear_soldier', 'T12skill_l', 'bow_soldier', 'T12skill_m', 'leader',
       'current_power', 'power_before_migration', 'transfer', 'state',
       'is_in_2275', 'status', 'discord_checked', 'note', 'updated_at'
     ];
@@ -729,6 +786,10 @@ export default function MembersPage() {
           if (header === 'leader' || header === 'is_in_2275' || header === 'discord_checked') {
             val = parseBoolean(val);
           }
+          if ((header === 'T12skill_i' || header === 'T12skill_l' || header === 'T12skill_m') && val !== null) {
+            const num = Number(val);
+            val = isNaN(num) ? null : num;
+          }
           if (header === 'power_before_migration' && (val === '' || val === null || val === '-')) {
             val = null;
           }
@@ -741,8 +802,8 @@ export default function MembersPage() {
 
         if (rowData.name) {
           if (!rowData.discord_id || String(rowData.discord_id).trim() === "") {
-            rowData.discord_id = rowData.game_id 
-              ? `no_discord_gameid_${rowData.game_id}` 
+            rowData.discord_id = rowData.game_id
+              ? `no_discord_gameid_${rowData.game_id}`
               : `temp_${Math.random().toString(36).substring(2, 11)}`;
           }
           const uniqueKey = rowData.game_id ? `game_${rowData.game_id}` : `discord_${rowData.discord_id}`;
@@ -968,6 +1029,9 @@ export default function MembersPage() {
                   shield_soldier: '',
                   spear_soldier: '',
                   bow_soldier: '',
+                  T12skill_i: null,
+                  T12skill_l: null,
+                  T12skill_m: null,
                   current_power: '',
                   power_before_migration: '',
                   transfer: '',
@@ -998,7 +1062,7 @@ export default function MembersPage() {
             >
               ➕ 新規登録
             </button>
-            
+
             <button
               onClick={() => setIsTransferModalOpen(true)}
               className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium transition shadow"
@@ -1060,7 +1124,7 @@ export default function MembersPage() {
                 <HeaderCell title="ステータス" fieldKey="status" />
                 <HeaderCell title="アクセス制限" fieldKey="banned_str" />
                 <HeaderCell title="メインアカウント" fieldKey="main_game_id_name" />
-                <HeaderCell title="Discord(2275)" fieldKey="is_in_2275_str" />
+                <HeaderCell title="Discord(2480)" fieldKey="is_in_2275_str" />
                 <HeaderCell title="備考" fieldKey="note" />
                 <HeaderCell title="最終更新日時" fieldKey="updated_at" />
                 <th className="p-3 text-center bg-[#1e293b]">編集ボタン</th>
@@ -1099,9 +1163,15 @@ export default function MembersPage() {
                       </span>
                     </td>
                     <td className="p-3 text-slate-300">{member.fc_level || '-'}</td>
-                    <td className="p-3 text-emerald-400 font-medium">{member.shield_soldier || '-'}</td>
-                    <td className="p-3 text-emerald-400 font-medium">{member.spear_soldier || '-'}</td>
-                    <td className="p-3 text-emerald-400 font-medium">{member.bow_soldier || '-'}</td>
+                    <td className="p-3 text-emerald-400 font-medium">
+                      {formatSoldierDisplay(member.shield_soldier, member.T12skill_i)}
+                    </td>
+                    <td className="p-3 text-emerald-400 font-medium">
+                      {formatSoldierDisplay(member.spear_soldier, member.T12skill_l)}
+                    </td>
+                    <td className="p-3 text-emerald-400 font-medium">
+                      {formatSoldierDisplay(member.bow_soldier, member.T12skill_m)}
+                    </td>
                     <td className="p-3 text-center">{parseBoolean(member.leader) ? '〇' : '-'}</td>
                     <td className="p-3 text-slate-300">{member.current_power || '-'}</td>
                     <td className="p-3 text-slate-300">{member.power_before_migration || '-'}</td>
@@ -1291,7 +1361,7 @@ export default function MembersPage() {
                       {Array.from(
                         new Map(
                           members.map((m) => [
-                            m.game_id || m.discord_id, 
+                            m.game_id || m.discord_id,
                             m
                           ])
                         ).values()
@@ -1318,17 +1388,11 @@ export default function MembersPage() {
                       className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
                     >
                       <option value="">-</option>
-                      <option value="GEN">GEN</option>
-                      <option value="GOD">GOD</option>
-                      <option value="www">www</option>
-                      <option value="RPN">RPN</option>
-                      <option value="MSO">MSO</option>
-                      <option value="NPT">NPT</option>
-                      <option value="JvA">JvA</option>
-                      <option value="ABU">ABU</option>
-                      <option value="HUN">HUN</option>
-                      <option value="ARK">ARK</option>
-                      <option value="UTP">UTP</option>
+                      {allianceOptions.map((allianceName) => (
+                        <option key={allianceName} value={allianceName}>
+                          {allianceName}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -1399,10 +1463,18 @@ export default function MembersPage() {
                     <label className="block text-xs font-semibold text-slate-300 mb-1">盾兵</label>
                     <select
                       value={editingMember.shield_soldier || ''}
-                      onChange={(e) => setEditingMember({ ...editingMember, shield_soldier: e.target.value === '' ? null : e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value === '' ? null : e.target.value;
+                        setEditingMember({
+                          ...editingMember,
+                          shield_soldier: val,
+                          T12skill_i: val === 'FC10T12' ? editingMember.T12skill_i : null,
+                        });
+                      }}
                       className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
                     >
                       <option value="">-</option>
+                      <option value="FC10T12">FC10T12</option>
                       <option value="FC10T11">FC10T11</option>
                       <option value="FC9T11">FC9T11</option>
                       <option value="FC8T11">FC8T11</option>
@@ -1422,10 +1494,18 @@ export default function MembersPage() {
                     <label className="block text-xs font-semibold text-slate-300 mb-1">槍兵</label>
                     <select
                       value={editingMember.spear_soldier || ''}
-                      onChange={(e) => setEditingMember({ ...editingMember, spear_soldier: e.target.value === '' ? null : e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value === '' ? null : e.target.value;
+                        setEditingMember({
+                          ...editingMember,
+                          spear_soldier: val,
+                          T12skill_l: val === 'FC10T12' ? editingMember.T12skill_l : null,
+                        });
+                      }}
                       className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
                     >
                       <option value="">-</option>
+                      <option value="FC10T12">FC10T12</option>
                       <option value="FC10T11">FC10T11</option>
                       <option value="FC9T11">FC9T11</option>
                       <option value="FC8T11">FC8T11</option>
@@ -1445,10 +1525,18 @@ export default function MembersPage() {
                     <label className="block text-xs font-semibold text-slate-300 mb-1">弓兵</label>
                     <select
                       value={editingMember.bow_soldier || ''}
-                      onChange={(e) => setEditingMember({ ...editingMember, bow_soldier: e.target.value === '' ? null : e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value === '' ? null : e.target.value;
+                        setEditingMember({
+                          ...editingMember,
+                          bow_soldier: val,
+                          T12skill_m: val === 'FC10T12' ? editingMember.T12skill_m : null,
+                        });
+                      }}
                       className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
                     >
                       <option value="">-</option>
+                      <option value="FC10T12">FC10T12</option>
                       <option value="FC10T11">FC10T11</option>
                       <option value="FC9T11">FC9T11</option>
                       <option value="FC8T11">FC8T11</option>
@@ -1460,6 +1548,81 @@ export default function MembersPage() {
                       <option value="FC8T10">FC8T10</option>
                       <option value="FC7T10">FC7T10</option>
                       <option value="FC6T10以下">FC6T10以下</option>
+                    </select>
+                  </div>
+
+                  {/* 盾兵T12スキル */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      盾兵T12スキル {editingMember.shield_soldier === 'FC10T12' && <span className="text-rose-400">*</span>}
+                    </label>
+                    <select
+                      disabled={editingMember.shield_soldier !== 'FC10T12'}
+                      required={editingMember.shield_soldier === 'FC10T12'}
+                      value={editingMember.T12skill_i ?? ''}
+                      onChange={(e) =>
+                        setEditingMember({
+                          ...editingMember,
+                          T12skill_i: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                      className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <option value="">-</option>
+                      <option value="0">0</option>
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                    </select>
+                  </div>
+
+                  {/* 槍兵T12スキル */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      槍兵T12スキル {editingMember.spear_soldier === 'FC10T12' && <span className="text-rose-400">*</span>}
+                    </label>
+                    <select
+                      disabled={editingMember.spear_soldier !== 'FC10T12'}
+                      required={editingMember.spear_soldier === 'FC10T12'}
+                      value={editingMember.T12skill_l ?? ''}
+                      onChange={(e) =>
+                        setEditingMember({
+                          ...editingMember,
+                          T12skill_l: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                      className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <option value="">-</option>
+                      <option value="0">0</option>
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                    </select>
+                  </div>
+
+                  {/* 弓兵T12スキル */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      弓兵T12スキル {editingMember.bow_soldier === 'FC10T12' && <span className="text-rose-400">*</span>}
+                    </label>
+                    <select
+                      disabled={editingMember.bow_soldier !== 'FC10T12'}
+                      required={editingMember.bow_soldier === 'FC10T12'}
+                      value={editingMember.T12skill_m ?? ''}
+                      onChange={(e) =>
+                        setEditingMember({
+                          ...editingMember,
+                          T12skill_m: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                      className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <option value="">-</option>
+                      <option value="0">0</option>
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
                     </select>
                   </div>
 
@@ -1569,7 +1732,7 @@ export default function MembersPage() {
                       onChange={(e) => setEditingMember({ ...editingMember, is_in_2275: e.target.checked })}
                       className="rounded bg-slate-900 border-slate-700 text-cyan-600 focus:ring-0"
                     />
-                    <span className="text-xs font-semibold text-slate-200">Discord(2275)</span>
+                    <span className="text-xs font-semibold text-slate-200">Discord(2480)</span>
                   </label>
                 </div>
 
@@ -1584,7 +1747,6 @@ export default function MembersPage() {
                   />
                 </div>
 
-                {/* === モーダル下部（削除ボタンを表示条件なしで常に表示するよう修正） === */}
                 <div className="flex items-center justify-between pt-4 border-t border-slate-800">
                   <div>
                     <button
