@@ -812,52 +812,63 @@ export default function MembersPage() {
       }
 
       let successCount = 0;
+      let failureCount = 0;
       for (const [, csvRow] of csvMap) {
-        let existing = null;
-        if (csvRow.discord_id && !String(csvRow.discord_id).startsWith('temp_')) {
-          const { data } = await supabase
-            .from('members')
-            .select('*')
-            .eq('discord_id', csvRow.discord_id)
-            .maybeSingle();
-          existing = data;
-        }
-        if (!existing && csvRow.game_id) {
-          const { data } = await supabase
-            .from('members')
-            .select('*')
-            .eq('game_id', csvRow.game_id)
-            .maybeSingle();
-          existing = data;
-        }
+        try {
+          // ゲームIDを優先し、Discord IDで別のゲームアカウントを更新しない。
+          let existing = null;
+          if (csvRow.game_id) {
+            const { data, error } = await supabase
+              .from('members')
+              .select('*')
+              .eq('game_id', csvRow.game_id)
+              .maybeSingle();
+            if (error) throw error;
+            existing = data;
+          } else if (csvRow.discord_id && !String(csvRow.discord_id).startsWith('temp_')) {
+            const { data, error } = await supabase
+              .from('members')
+              .select('*')
+              .eq('discord_id', csvRow.discord_id)
+              .maybeSingle();
+            if (error) throw error;
+            existing = data;
+          }
 
-        const payload = {
-          ...csvRow,
-          updated_at: nowIso,
-        };
-
-        let error;
-        if (existing) {
-          const res = await supabase
-            .from('members')
-            .update(payload)
-            .eq('discord_id', existing.discord_id);
-          error = res.error;
-        } else {
-          const res = await supabase
-            .from('members')
-            .insert([payload]);
-          error = res.error;
-        }
-
-        if (error) {
-          console.error('CSVインポートエラー:', error.message);
-        } else {
+          if (existing) {
+            // CSVはゲーム内の情報のみ更新。認証データと識別子は保持する。
+            const gameData = { ...csvRow };
+            delete gameData.discord_id;
+            delete gameData.is_in_2275;
+            delete gameData.discord_checked;
+            delete gameData.game_id;
+            let query = supabase.from('members')
+              .update({ ...gameData, updated_at: nowIso });
+            query = existing.game_id == null
+              ? query.is('game_id', null) : query.eq('game_id', existing.game_id);
+            query = existing.discord_id == null
+              ? query.is('discord_id', null) : query.eq('discord_id', existing.discord_id);
+            const { error } = await query.select('game_id').single();
+            if (error) throw error;
+          } else {
+            // 新規登録でも、別のゲームIDのDiscord IDを流用しない。
+            const { data: duplicate, error: lookupError } = await supabase
+              .from('members').select('game_id')
+              .eq('discord_id', csvRow.discord_id).limit(1);
+            if (lookupError) throw lookupError;
+            if (duplicate?.length) throw new Error('Discord IDが別のレコードに登録済みです');
+            const { error } = await supabase.from('members')
+              .insert([{ ...csvRow, updated_at: nowIso }]);
+            if (error) throw error;
+          }
           successCount++;
+        } catch (error: any) {
+          failureCount++;
+          console.error('CSVインポートエラー:', csvRow.game_id, error.message);
         }
       }
 
-      alert(`CSVの取り込みが完了しました（成功件数: ${successCount}件）`);
+      alert(`CSVの取り込みが完了しました（成功: ${successCount}件 / 要確認: ${failureCount}件）`);
       setEditingMember(null);
       fetchData();
     };
