@@ -203,8 +203,8 @@ export default function HomePage() {
     if (lang === 'ja') return;
 
     const baseTexts = [
-      "2275 MANAGER",
-      "同盟管理システムへようこそ",
+      "2480 MANAGER",
+      "2480管理システムへようこそ",
       "Discord連携が完了していません",
       "正確な権限管理や通知のため、Discordアカウントとの連携を行ってください。",
       "処理中...",
@@ -387,7 +387,7 @@ export default function HomePage() {
 
         <section className="bg-[#151c2c] border border-slate-800/80 rounded-2xl p-8 text-center shadow-xl">
           <h1 className="text-3xl font-extrabold tracking-tight text-white mb-2">
-            {t("2275 MANAGER")}
+            {t("2480 MANAGER")}
           </h1>
           <p className="text-slate-400 text-sm md:text-base">
             {t("同盟管理システムへようこそ")}

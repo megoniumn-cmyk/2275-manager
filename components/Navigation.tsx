@@ -196,7 +196,7 @@ export default function Navigation({ userRoles, userRole = 'member' }: Navigatio
             alt="2275 MANAGER Icon" 
             className="w-7 h-7 rounded-lg object-cover shadow-sm border border-slate-700/80"
           />
-          <span className="text-base font-bold text-white tracking-wide whitespace-nowrap">2275 MANAGER</span>
+          <span className="text-base font-bold text-white tracking-wide whitespace-nowrap">2480 MANAGER</span>
         </Link>
 
         {/* ページリスト（Supabaseから取得。パスが「/」のものも含めて一元管理） */}

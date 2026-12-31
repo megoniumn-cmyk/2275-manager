@@ -384,8 +384,8 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
                     <ol className="list-decimal list-inside space-y-2 text-xs text-slate-300">
                       <li>
                         {t(
-                          'GEN、2275共闘 Discordサーバーの「ログイン(login)」のスレッドで /login のコマンドを入力',
-                          'In the "login" thread on the GEN & 2275 Kyotou Discord server, type the /login command.'
+                          'GLX Discordサーバーの「ログイン(login)」のスレッドで /login のコマンドを入力',
+                          'In the "login" thread on the GLX Discord server, type the /login command.'
                         )}
                         {/* 画像1の表示（public/images/login1.png または public/login1.png に合わせて指定） */}
                         <div className="my-2 rounded-lg overflow-hidden border border-slate-700 max-w-sm">

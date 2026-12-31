@@ -5,7 +5,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: '2275 MANAGER',
+  title: '2480 MANAGER',
   description: 'Whiteout Survival Alliance Dashboard',
   icons: {
     icon: '/favicon.png', // publicフォルダにある場合はルートからのパスでOK

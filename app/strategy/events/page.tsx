@@ -77,7 +77,7 @@ const getPhaseCellStyle = (phase: string) => {
 };
 
 export default function EventTimeline() {
-  const [serverNumber, setServerNumber] = useState<number>(2275);
+  const [serverNumber, setServerNumber] = useState<number>(2480);
   const [timelineData, setTimelineData] = useState<TimelineRow[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
 
@@ -409,7 +409,7 @@ export default function EventTimeline() {
             value={serverNumber}
             onChange={(e) => setServerNumber(Number(e.target.value))}
             className="bg-[#070b14] border border-gray-700 text-white px-3 py-1.5 rounded-lg w-full sm:w-36 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            placeholder="例: 2275"
+            placeholder="例: 2480"
           />
           <span className="text-gray-400 text-xs">※入力したサーバーの所属グループと対戦エリアを自動判定します</span>
         </div>
