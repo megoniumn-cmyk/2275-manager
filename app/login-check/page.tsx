@@ -21,7 +21,7 @@ type AllianceItem = {
   display_order: number;
 };
 
-const PRODUCTION_URL = 'https://wos2275-manager.vercel.app/';
+const PRODUCTION_URL = 'https://wos2480-manager.vercel.app/';
 
 export default function LoginCheckPage() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
