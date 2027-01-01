@@ -4,7 +4,6 @@
 import { normalizeSearch } from '@/lib/glx-search';
 
 import { useEffect, useState, useRef } from 'react';
-import { supabase } from '@/lib/supabase';
 import html2canvas from 'html2canvas';
 
 interface Transfer2480Item {
@@ -147,7 +146,6 @@ export default function Transfer2480Page() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const [isBulkDeleteConfirming, setIsBulkDeleteConfirming] = useState(false);
 
   const [editingItem, setEditingItem] = useState<Transfer2480Item>({
     is_checked: false,
@@ -172,109 +170,70 @@ export default function Transfer2480Page() {
     fetchData();
   }, []);
 
+  const [loadError, setLoadError] = useState('');
+  const writing = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const request = async (body?: Record<string, unknown>) => {
+    const res = await fetch('/api/glx-2480', body ? {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    } : { credentials: 'same-origin', cache: 'no-store' });
+    const result = await res.json();
+    if (!res.ok || result.status !== 'ok') throw new Error(result.message || '操作に失敗しました。');
+    return result;
+  };
   const fetchData = async () => {
-    const { data, error } = await supabase
-      .from('transfer_2480')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      console.error('Error fetching 2480 transfer data:', error);
-    } else {
-      const initialized = (data || []).map(item => ({
-        ...item,
-        is_checked: false,
-      }));
-      setItems(initialized);
+    setLoadError('');
+    try {
+      const result = await request();
+      setItems(result.items.map(item => ({ ...item, is_checked: false })));
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : '読み込みに失敗しました。');
     }
   };
-
-  const handleUpdateField = async (id: string, field: keyof Transfer2480Item, value: any) => {
-    const { error } = await supabase
-      .from('transfer_2480')
-      .update({ [field]: value === '' ? null : value })
-      .eq('id', id);
-
-    if (error) {
-      console.error('Update failed:', error);
-      alert('更新に失敗しました。');
-    } else {
-      setItems(items.map(item => item.id === id ? { ...item, [field]: value } : item));
-    }
+  const write = async (body: Record<string, unknown>) => {
+    if (writing.current) return null;
+    writing.current = true;
+    setBusy(true);
+    try { return await request(body); }
+    catch (error) { alert(error instanceof Error ? error.message : '操作に失敗しました。'); return null; }
+    finally { writing.current = false; setBusy(false); }
   };
-
+  const handleUpdateField = async (id: string, field: keyof Transfer2480Item, value: boolean) => {
+    const result = await write({action:'flag',id,field,value});
+    if(result) setItems(prev => prev.map(item => item.id === id ? { ...item, ...result.item } : item));
+  };
   const handleDeleteCheckedItems = async () => {
-    const checkedItems = items.filter(i => i.is_checked && i.id);
-    if (checkedItems.length === 0) return;
-
-    if (!isBulkDeleteConfirming) {
-      setIsBulkDeleteConfirming(true);
-      return;
-    }
-
-    const ids = checkedItems.map(i => i.id!);
-    const { error } = await supabase
-      .from('transfer_2480')
-      .delete()
-      .in('id', ids);
-
-    if (error) {
-      console.error('Bulk delete failed:', error);
-      alert('一括削除に失敗しました。');
-    } else {
-      setItems(items.filter(i => !i.is_checked));
-    }
-    setIsBulkDeleteConfirming(false);
+    const ids = items.filter(i => i.is_checked && i.id).map(i => i.id!);
+    if(!ids.length) return;
+    if(!confirm('選択した '+ids.length+' 件を削除しますか？')) return;
+    const result = await write({action:'delete',ids});
+    if(result) setItems(prev => prev.filter(i => !result.ids.includes(i.id)));
   };
-
   const handleSubmitModal = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!editingItem.server_name || !editingItem.game_id) {
-      alert('「サーバー」と「ゲームID」は入力必須です。');
+    if (!editingItem.server_name?.trim() || !/^\d{1,20}$/.test(editingItem.game_id?.trim() || '')) {
+      alert('サーバーと数字のゲームIDを入力してください。');
       return;
     }
-
     const payload = {
-      server_name: editingItem.server_name,
+      server_name: editingItem.server_name.trim(),
       game_account_name: editingItem.game_account_name || null,
-      game_id: editingItem.game_id,
-      current_power: editingItem.current_power === '' ? null : editingItem.current_power,
+      game_id: editingItem.game_id.trim(),
+      current_power: editingItem.current_power == null || editingItem.current_power === '' ? null : String(editingItem.current_power),
       transfer_period: editingItem.transfer_period || null,
       memo: editingItem.memo || null,
-      is_special_slot: editingItem.is_special_slot,
-      is_regular_slot: editingItem.is_regular_slot,
-      is_free_slot: editingItem.is_free_slot,
-      is_invited: editingItem.is_invited,
-      is_transfer_completed: editingItem.is_transfer_completed,
+      is_special_slot: editingItem.is_special_slot ?? null,
+      is_regular_slot: editingItem.is_regular_slot ?? null,
+      is_free_slot: editingItem.is_free_slot ?? null,
+      is_invited: editingItem.is_invited ?? null,
+      is_transfer_completed: editingItem.is_transfer_completed ?? null,
     };
-
-    if (editingItem.id) {
-      const { error } = await supabase
-        .from('transfer_2480')
-        .update(payload)
-        .eq('id', editingItem.id);
-
-      if (error) {
-        console.error('Update failed:', error);
-        alert('更新に失敗しました。');
-        return;
-      }
-      setItems(items.map(i => i.id === editingItem.id ? { ...i, ...editingItem } : i));
-    } else {
-      const { data, error } = await supabase
-        .from('transfer_2480')
-        .insert([payload])
-        .select();
-
-      if (error) {
-        console.error('Insert failed:', error);
-        alert('登録に失敗しました。');
-        return;
-      }
-      if (data) setItems([...data, ...items]);
-    }
-
+    const id = editingItem.id || null;
+    const result = await write({action:'save',id,values:payload});
+    if(!result) return;
+    if(id) setItems(prev => prev.map(i => i.id === id ? {...i,...result.item} : i));
+    else setItems(prev => [{...result.item,is_checked:false},...prev]);
     setIsModalOpen(false);
   };
 
@@ -303,11 +262,9 @@ export default function Transfer2480Page() {
 
   const handleDeleteItem = async (id: string) => {
     if (!confirm('本当に削除しますか？')) return;
-    const { error } = await supabase.from('transfer_2480').delete().eq('id', id);
-    if (error) {
-      alert('削除に失敗しました。');
-    } else {
-      setItems(items.filter(i => i.id !== id));
+    const result = await write({action:'delete',ids:[id]});
+    if (result && result.ids.includes(id)) {
+      setItems(prev => prev.filter(i => i.id !== id));
       setIsModalOpen(false);
     }
   };
@@ -423,6 +380,7 @@ export default function Transfer2480Page() {
 
   return (
     <div className="min-h-screen bg-[#0b0f19] text-slate-100 p-6 flex flex-col relative" onClick={() => setActiveFilterColumn(null)}>
+      {loadError && <div className="mb-4 rounded-lg border border-rose-500/40 p-3 text-rose-300" role="alert">{loadError} <button onClick={fetchData} className="underline ml-2">再読み込み</button></div>}
       {/* ヘッダー */}
       <div className="bg-[#151c2c] border border-slate-800 rounded-xl p-6 shadow-xl mb-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
@@ -436,23 +394,10 @@ export default function Transfer2480Page() {
         <div className="flex items-center gap-2 flex-wrap">
           {hasCheckedItems && (
             <div className="flex items-center gap-2 bg-rose-500/10 border border-rose-500/30 px-3 py-1.5 rounded-xl">
-              {isBulkDeleteConfirming && (
-                <span className="text-xs text-rose-300 font-medium">本当に削除してもいいですか？</span>
-              )}
               <button
-                onClick={handleDeleteCheckedItems}
-                className="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition shadow-lg shadow-rose-950 flex items-center gap-1 shrink-0"
-              >
-                <span>🗑️</span> {isBulkDeleteConfirming ? 'はい、削除する' : '選択した項目を削除'}
-              </button>
-              {isBulkDeleteConfirming && (
-                <button
-                  onClick={() => setIsBulkDeleteConfirming(false)}
-                  className="text-xs text-slate-400 hover:text-white px-1"
-                >
-                  取消
-                </button>
-              )}
+                disabled={busy} onClick={handleDeleteCheckedItems}
+                className="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition shadow-lg shadow-rose-950"
+              >🗑️ 選択した項目を削除</button>
             </div>
           )}
           <button
@@ -462,7 +407,7 @@ export default function Transfer2480Page() {
             <span>📷</span> 画像Export
           </button>
           <button
-            onClick={handleOpenCreateModal}
+            disabled={busy} onClick={handleOpenCreateModal}
             className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-cyan-900/40 flex items-center gap-1.5 shrink-0"
           >
             <span>＋</span> 新規登録
@@ -640,7 +585,7 @@ export default function Transfer2480Page() {
                   <td className="p-3 text-center border-b border-slate-800/60">
                     <button
                       type="button"
-                      onClick={() => handleOpenEditModal(item)}
+                      disabled={busy} onClick={() => handleOpenEditModal(item)}
                       className="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded font-bold transition text-[11px]"
                     >
                       編集
@@ -675,6 +620,7 @@ export default function Transfer2480Page() {
                     <input
                       type="checkbox"
                       checked={item.is_special_slot || false}
+                      disabled={busy}
                       onChange={(e) => handleUpdateField(item.id!, 'is_special_slot', e.target.checked)}
                       className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0 cursor-pointer accent-amber-500"
                     />
@@ -684,6 +630,7 @@ export default function Transfer2480Page() {
                     <input
                       type="checkbox"
                       checked={item.is_regular_slot || false}
+                      disabled={busy}
                       onChange={(e) => handleUpdateField(item.id!, 'is_regular_slot', e.target.checked)}
                       className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-blue-500 focus:ring-0 cursor-pointer accent-blue-500"
                     />
@@ -693,6 +640,7 @@ export default function Transfer2480Page() {
                     <input
                       type="checkbox"
                       checked={item.is_free_slot || false}
+                      disabled={busy}
                       onChange={(e) => handleUpdateField(item.id!, 'is_free_slot', e.target.checked)}
                       className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-0 cursor-pointer accent-emerald-500"
                     />
@@ -702,6 +650,7 @@ export default function Transfer2480Page() {
                     <input
                       type="checkbox"
                       checked={item.is_invited || false}
+                      disabled={busy}
                       onChange={(e) => handleUpdateField(item.id!, 'is_invited', e.target.checked)}
                       className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-purple-500 focus:ring-0 cursor-pointer accent-purple-500"
                     />
@@ -711,6 +660,7 @@ export default function Transfer2480Page() {
                     <input
                       type="checkbox"
                       checked={item.is_transfer_completed || false}
+                      disabled={busy}
                       onChange={(e) => handleUpdateField(item.id!, 'is_transfer_completed', e.target.checked)}
                       className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-cyan-500 focus:ring-0 cursor-pointer accent-cyan-500"
                     />
@@ -913,7 +863,7 @@ export default function Transfer2480Page() {
                 {editingItem.id ? (
                   <button
                     type="button"
-                    onClick={() => handleDeleteItem(editingItem.id!)}
+                    disabled={busy} onClick={() => handleDeleteItem(editingItem.id!)}
                     className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl font-bold transition text-xs"
                   >
                     削除
@@ -921,8 +871,8 @@ export default function Transfer2480Page() {
                 ) : <div />}
                 <div className="flex gap-2">
                   <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-medium transition">キャンセル</button>
-                  <button type="submit" className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl font-bold transition shadow-lg shadow-cyan-900/40">
-                    {editingItem.id ? '更新する' : '登録する'}
+                  <button type="submit" disabled={busy} className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl font-bold transition shadow-lg shadow-cyan-900/40">
+                    {busy ? '処理中...' : editingItem.id ? '更新する' : '登録する'}
                   </button>
                 </div>
               </div>
