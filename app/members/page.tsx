@@ -32,6 +32,8 @@ export default function MembersPage() {
   const [newTransferLabel, setNewTransferLabel] = useState('');
 
   const [isDiscordCheckModalOpen, setIsDiscordCheckModalOpen] = useState(false);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const lifecycleBusyRef = useRef(false);
   const [discordCheckRows, setDiscordCheckRows] = useState<Record<string, boolean>>({});
 
   const [sortKey, setSortKey] = useState<SortKey>('rank_role');
@@ -137,7 +139,7 @@ export default function MembersPage() {
       return member.status === 'left' ? '除名' : '在籍中';
     }
     if (key === 'banned_str') {
-      const isBanned = member.game_id ? profileBannedMap[member.game_id] : false;
+      const isBanned = member.status !== 'active' || !member.game_id || profileBannedMap[member.game_id] !== false;
       return isBanned ? '制限中' : '通常';
     }
     if (key === 'main_game_id_name') {
@@ -230,7 +232,7 @@ export default function MembersPage() {
         sortKey === 'is_in_2275_str' ? (parseBoolean(a.is_in_2275) ? '○' : '-') :
         sortKey === 'leader' ? (parseBoolean(a.leader) ? '〇' : '-') :
         sortKey === 'status' ? (a.status === 'left' ? '除名' : '在籍中') :
-        sortKey === 'banned_str' ? ((a.game_id && profileBannedMap[a.game_id]) ? '制限中' : '通常') :
+        sortKey === 'banned_str' ? getMemberValue(a, 'banned_str') :
         sortKey === 'main_game_id_name' ? getMainAccountName(a.main_game_id) :
         sortKey === 'updated_at' ? getMemberValue(a, 'updated_at') :
         a[sortKey as keyof Member];
@@ -242,7 +244,7 @@ export default function MembersPage() {
         sortKey === 'is_in_2275_str' ? (parseBoolean(b.is_in_2275) ? '○' : '-') :
         sortKey === 'leader' ? (parseBoolean(b.leader) ? '〇' : '-') :
         sortKey === 'status' ? (b.status === 'left' ? '除名' : '在籍中') :
-        sortKey === 'banned_str' ? ((b.game_id && profileBannedMap[b.game_id]) ? '制限中' : '通常') :
+        sortKey === 'banned_str' ? getMemberValue(b, 'banned_str') :
         sortKey === 'main_game_id_name' ? getMainAccountName(b.main_game_id) :
         sortKey === 'updated_at' ? getMemberValue(b, 'updated_at') :
         b[sortKey as keyof Member];
@@ -291,8 +293,65 @@ export default function MembersPage() {
 
   // Legacy mutations are intentionally not available until their own authenticated APIs are migrated.
   const unavailable = () => alert('この機能は認証移行中です。');
-  const handleMarkDiscordChecked = (_id: string) => unavailable();
-  const handleBatchMarkDiscordChecked = unavailable;
+  const lifecycleRequest = (m: Member, operation: string) => membersRequest({
+    action: 'lifecycle', operation, game_id: m.game_id, discord_id: m.discord_id ?? null,
+    updated_at: m.updated_at ?? null, expected_status: m.status,
+  });
+  const canLifecycle = (m: Member) => /^\d{1,20}$/.test(m.game_id || '') && !m.is_hidden &&
+    !EXCLUDE_DISCORD_IDS.includes(m.discord_id) && ['active','left'].includes(m.status || '');
+  const handleDiscordChecks = async (targets: Member[]) => {
+    if (!loaded || lifecycleBusyRef.current || editBusyRef.current || csvImportBusyRef.current) return;
+    if (!targets.length) return alert('対象メンバーを選択してください。');
+    if (!window.confirm(targets.length + '件をDiscord対応済みとして記録しますか？ 実際のDiscord操作は行いません。')) return;
+    lifecycleBusyRef.current = true;
+    setLifecycleBusy(true);
+    let completed = 0;
+    try {
+      for (const m of targets) {
+        await lifecycleRequest(m, 'discord-checked');
+        completed++;
+      }
+      alert(completed + '件のDiscord確認を完了しました。');
+    } catch (error) {
+      alert('確認完了: ' + completed + '件 / ' + targets.length + '件。\n' +
+        (error instanceof Error ? error.message : String(error)) + '\n最新データで確認してください。');
+    } finally {
+      setDiscordCheckRows({});
+      await fetchData();
+      lifecycleBusyRef.current = false;
+      setLifecycleBusy(false);
+    }
+  };
+  const handleMarkDiscordChecked = (m: Member) => void handleDiscordChecks([m]);
+  const handleBatchMarkDiscordChecked = () => void handleDiscordChecks(
+    uncheckDiscordMembers.filter(m => canLifecycle(m) && discordCheckRows[m.discord_id])
+  );
+  const handleLifecycle = async (operation: 'leave'|'restore'|'delete') => {
+    if (!editOriginal || !loaded || editBusyRef.current || csvImportBusyRef.current || lifecycleBusyRef.current) return;
+    const m = editOriginal;
+    const message = operation === 'leave'
+      ? '除名しますか？ Webログインを停止し、既存のログインセッションを無効化します。'
+      : operation === 'restore'
+      ? '在籍中に復帰しますか？ Webアクセス制限を自動解除します。'
+      : '完全削除しますか？ メンバー、ログイン情報と配布用パスワードが削除され、元に戻せません。';
+    if (!window.confirm(message + '\n' + m.name + ' / ' + m.game_id + '\n編集中の未保存項目は保存されません。')) return;
+    if (operation === 'delete' && window.prompt('完全削除するゲームIDを入力してください。') !== m.game_id) return;
+    editBusyRef.current = true;
+    setEditBusy(true);
+    try {
+      await lifecycleRequest(m, operation);
+      alert(operation === 'leave' ? '除名しました。' : operation === 'restore' ? '復帰しました。' : '削除しました。');
+    } catch (error) {
+      alert((error instanceof Error ? error.message : String(error)) + '\n最新データを確認してください。');
+    } finally {
+      setEditingMember(null);
+      setEditOriginal(null);
+      setMainSearch('');
+      await fetchData();
+      editBusyRef.current = false;
+      setEditBusy(false);
+    }
+  };
   const handleSaveMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingMember || editBusyRef.current || csvImportBusyRef.current || !loaded) return;
@@ -336,7 +395,7 @@ export default function MembersPage() {
       setEditBusy(false);
     }
   };
-  const handleDeleteMember = unavailable;
+  const handleDeleteMember = () => void handleLifecycle('delete');
   const handleDiscordSync = unavailable;
   const handleSyncProfiles = unavailable;
 
@@ -503,7 +562,7 @@ export default function MembersPage() {
   return (
     <div className="min-h-screen bg-[#0b0f19] text-slate-100 font-sans flex flex-col [&_button:disabled]:opacity-40 [&_button:disabled]:cursor-not-allowed" onClick={() => setActiveFilterMenu(null)}>
       <main className="flex-1 max-w-[1900px] mx-auto p-6 w-full space-y-6">
-        <div className="rounded-lg border border-amber-600/50 bg-[#151c2c] p-3 text-sm text-amber-200">CSV入出力・新規登録・個別編集を復旧しました。既存ID変更・除名・削除・Discord連携・移民時期追加は移行中です。新規登録時にProfilesはDBで自動作成されます。</div>
+        <div className="rounded-lg border border-amber-600/50 bg-[#151c2c] p-3 text-sm text-amber-200">CSV入出力・新規登録・個別編集・除名・復帰・削除・除名Discord確認を復旧しました。既存ID変更・Discord連携・移民時期追加は移行中です。新規登録時にProfilesはDBで自動作成されます。</div>
         {!loaded && <div role="status" className="text-slate-300">{loadError ? 'メンバー情報を取得できませんでした。再読み込みしてください。' : '読み込み中…'}</div>}
         <div className="flex flex-col md:flex-row md:items-center justify-between bg-[#151c2c] border border-slate-800 rounded-xl p-6 shadow-xl gap-4">
           <div>
@@ -520,7 +579,7 @@ export default function MembersPage() {
 
           <div className="flex flex-wrap items-center gap-3">
             <button
-              disabled title="認証移行中" onClick={() => setIsDiscordCheckModalOpen(true)}
+              disabled={!loaded || csvImportBusy || editBusy || lifecycleBusy || !!editingMember} onClick={() => setIsDiscordCheckModalOpen(true)}
               className="relative px-3.5 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-medium transition shadow flex items-center gap-2"
             >
               <span>🚨 除名Discord確認</span>
@@ -733,7 +792,7 @@ export default function MembersPage() {
                       </span>
                     </td>
                     <td className="p-3 text-center">
-                      {isLeft ? (
+                      {getMemberValue(member, 'banned_str') === '制限中' ? (
                         <span className="px-2 py-0.5 bg-rose-600/30 text-rose-400 rounded text-[11px] font-bold">アクセス拒否</span>
                       ) : (
                         <span className="px-2 py-0.5 bg-emerald-600/30 text-emerald-400 rounded text-[11px] font-bold">アクセス許可</span>
@@ -774,7 +833,7 @@ export default function MembersPage() {
                   </p>
                 </div>
                 <button
-                  onClick={() => setIsDiscordCheckModalOpen(false)}
+                  disabled={lifecycleBusy} onClick={() => setIsDiscordCheckModalOpen(false)}
                   className="text-slate-400 hover:text-white font-bold text-lg px-2"
                 >
                   ✕
@@ -787,7 +846,7 @@ export default function MembersPage() {
                 </span>
                 {uncheckDiscordMembers.length > 0 && (
                   <button
-                    onClick={handleBatchMarkDiscordChecked}
+                    disabled={!loaded || lifecycleBusy} onClick={handleBatchMarkDiscordChecked}
                     className="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded text-xs font-medium transition shadow"
                   >
                     ☑ 選択したメンバーを一括で確認完了にする
@@ -809,7 +868,7 @@ export default function MembersPage() {
                       <div className="flex items-center gap-3">
                         <input
                           type="checkbox"
-                          checked={!!discordCheckRows[m.discord_id]}
+                          disabled={!loaded || lifecycleBusy || !canLifecycle(m)} checked={!!discordCheckRows[m.discord_id]}
                           onChange={(e) => {
                             const checked = e.target.checked;
                             setDiscordCheckRows((prev) => ({
@@ -834,7 +893,7 @@ export default function MembersPage() {
                       </div>
 
                       <button
-                        onClick={() => handleMarkDiscordChecked(m.discord_id)}
+                        disabled={!loaded || lifecycleBusy || !canLifecycle(m)} onClick={() => handleMarkDiscordChecked(m)}
                         className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-medium transition shadow shrink-0"
                       >
                         確認完了
@@ -846,7 +905,7 @@ export default function MembersPage() {
 
               <div className="flex justify-end pt-2 border-t border-slate-800">
                 <button
-                  onClick={() => setIsDiscordCheckModalOpen(false)}
+                  disabled={lifecycleBusy} onClick={() => setIsDiscordCheckModalOpen(false)}
                   className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-medium"
                 >
                   閉じる
@@ -951,20 +1010,17 @@ export default function MembersPage() {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">ステータス</label>
-                    <select disabled title="除名・復帰は移行中"
-                      value={editingMember.status || 'active'}
-                      onChange={(e) => {
-                        const newStatus = e.target.value;
-                        setEditingMember({
-                          ...editingMember,
-                          status: newStatus,
-                        });
-                      }}
-                      className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
-                    >
-                      <option value="active">在籍中 (active)</option>
-                      <option value="left">除名 (left)</option>
-                    </select>
+                    <div className="flex flex-wrap gap-2 items-center">
+                      <span className="text-sm text-slate-200">{editingMember.status === 'left' ? '除名 (left)' : '在籍中 (active)'}</span>
+                      {editOriginal && canLifecycle(editOriginal) && (
+                        <button type="button" disabled={editBusy}
+                          onClick={() => void handleLifecycle(editOriginal.status === 'left' ? 'restore' : 'leave')}
+                          className="px-3 py-2 border border-slate-600 rounded-lg text-xs text-white bg-slate-800">
+                          {editOriginal.status === 'left' ? '在籍中に復帰' : '除名する'}
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-400 mt-1">除名・復帰は他の編集項目とは別に確定します。</p>
                   </div>
 
                   {/* === その他の項目 === */}
@@ -1289,7 +1345,7 @@ export default function MembersPage() {
                   <div>
                     <button
                       type="button"
-                      disabled title="削除は移行中" onClick={handleDeleteMember}
+                      disabled={!editOriginal || editOriginal.status !== 'left' || !canLifecycle(editOriginal) || editBusy} title="除名済みメンバーのみ完全削除できます" onClick={handleDeleteMember}
                       className="px-4 py-2 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-medium transition shadow"
                     >
                       🗑️ 削除する

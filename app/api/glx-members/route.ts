@@ -1,5 +1,5 @@
 import type { NextRequest } from 'next/server';
-import { allowed, db, json, sameOrigin, session } from '@/lib/glx-auth-server';
+import { allowed, db, json, sameOrigin, session, rpc, token } from '@/lib/glx-auth-server';
 import { MEMBER_CSV_HEADERS, makeMemberCsvPlan, type Member } from '@/lib/glx-member-csv';
 
 export const dynamic = 'force-dynamic';
@@ -56,6 +56,31 @@ export async function POST(req: NextRequest) {
     if (raw.length > 65536) return json({status:'error',message:'1行のデータが大きすぎます。'},400);
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json({status:'error',message:'入力形式が不正です。'},400); }
+    if (object(body) && body.action === 'lifecycle') {
+      const { game_id, discord_id, updated_at, expected_status, operation } = body;
+      if (typeof game_id !== 'string' || !/^\d{1,20}$/.test(game_id) ||
+          !(discord_id === null || typeof discord_id === 'string' && discord_id.length <= 128) ||
+          !(updated_at === null || typeof updated_at === 'string' && updated_at.length <= 128) ||
+          (typeof expected_status !== 'string' || !['active','left'].includes(expected_status)) ||
+          (typeof operation !== 'string' || !['leave','restore','delete','discord-checked'].includes(operation))) {
+        return json({status:'error',message:'操作対象または確認情報が不正です。'},400);
+      }
+      const result = await rpc('glx_member_lifecycle_v1', {
+        p_token: token(req), p_game_id: game_id, p_discord_id: discord_id,
+        p_updated_at: updated_at, p_expected_status: expected_status, p_action: operation,
+      });
+      if (result.status === 'ok' && result.operation === operation) return json(result);
+      if (result.status === 'forbidden') return denied();
+      if (result.status === 'conflict') return conflict();
+      const messages: Record<string,string> = {
+        protected: '自分自身またはWeb管理権限を持つアカウントは操作できません。権限の確認が必要です。',
+        must_leave: '完全削除する前に除名してください。',
+        must_check: 'Discordでの対応を確認してから削除してください。',
+        has_subaccounts: 'メインアカウントとして参照されているため削除できません。先にサブアカウントの設定を確認してください。',
+        invalid: '操作内容が不正です。',
+      };
+      return json({status:'error',message:messages[String(result.status)] || '操作できませんでした。'},400);
+    }
     if (!object(body) || body.action !== 'csv-write' || !object(body.row) || !object(body.row.values) || !object(body.preview)) return json({status:'error',message:'入力形式が不正です。'},400);
     const values = body.row.values;
     if (!Object.keys(values).every(k => MEMBER_CSV_HEADERS.includes(k) && typeof values[k] === 'string' && (values[k] as string).length <= 20000)
