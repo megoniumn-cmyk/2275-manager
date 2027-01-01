@@ -297,7 +297,6 @@ export default function MembersPage() {
   };
 
   // Legacy mutations are intentionally not available until their own authenticated APIs are migrated.
-  const unavailable = () => alert('この機能は認証移行中です。');
   const lifecycleRequest = (m: Member, operation: string) => membersRequest({
     action: 'lifecycle', operation, game_id: m.game_id, discord_id: m.discord_id ?? null,
     updated_at: m.updated_at ?? null, expected_status: m.status,
@@ -416,7 +415,24 @@ export default function MembersPage() {
     }
   };
   const handleDeleteMember = () => void handleLifecycle('delete');
-  const handleDiscordSync = unavailable;
+  const handleDiscordSync = async () => {
+    if (!loaded || lifecycleBusyRef.current || editBusyRef.current || csvImportBusyRef.current || transferOptionBusyRef.current || editingMember) return;
+    lifecycleBusyRef.current = true;
+    setLifecycleBusy(true);
+    setOperationNotice(null);
+    try {
+      const response = await fetch('/api/discord/sync', {method:'POST',cache:'no-store'});
+      const result = await response.json();
+      if (!response.ok || result.status !== 'ok') throw new Error(result.message || 'Discord在籍同期に失敗しました。');
+      setOperationNotice({message:'Discord在籍同期：在籍 ' + result.present + '件 / 不在 ' + result.absent + '件 / 更新 ' + result.updated + '件'});
+      await fetchData();
+    } catch (error) {
+      setOperationNotice({message:error instanceof Error ? error.message : 'Discord在籍同期に失敗しました。',warning:true});
+    } finally {
+      lifecycleBusyRef.current = false;
+      setLifecycleBusy(false);
+    }
+  };
 
   const handleExportMembersCSV = () => {
     if (processedMembers.length === 0) return alert('出力するデータがありません');
@@ -437,7 +453,7 @@ export default function MembersPage() {
   const handleImportMembersCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || csvImportBusyRef.current || editBusyRef.current || editingMember) return;
+    if (!file || csvImportBusyRef.current || editBusyRef.current || lifecycleBusyRef.current || editingMember) return;
     csvImportBusyRef.current = true;
     setCsvImportBusy(true);
     setOperationNotice(null);
@@ -594,7 +610,7 @@ export default function MembersPage() {
   return (
     <div className="min-h-screen bg-[#0b0f19] text-slate-100 font-sans flex flex-col [&_button:disabled]:opacity-40 [&_button:disabled]:cursor-not-allowed" onClick={() => setActiveFilterMenu(null)}>
       <main className="flex-1 max-w-[1900px] mx-auto p-6 w-full space-y-6">
-        <div className="rounded-lg border border-amber-600/50 bg-[#151c2c] p-3 text-sm text-amber-200">Discord連携は移行中です。メンバーの追加・変更・削除はDBでProfilesに自動同期されます。</div>
+        <div className="rounded-lg border border-amber-600/50 bg-[#151c2c] p-3 text-sm text-amber-200">Discord連携は2480 Discordの在籍状況のみ更新します。メンバーの追加・変更・削除はDBでProfilesに自動同期されます。</div>
         {operationNotice && <div role="status" className={`flex items-start justify-between gap-3 rounded-lg border p-3 text-sm whitespace-pre-wrap break-all ${operationNotice.warning ? 'border-amber-700 text-amber-200' : 'border-emerald-800 text-emerald-200'}`}>
           <span>{operationNotice.message}</span>
           <button type="button" aria-label="結果を閉じる" onClick={() => setOperationNotice(null)} className="shrink-0 px-2">×</button>
@@ -627,13 +643,13 @@ export default function MembersPage() {
             </button>
 
             <button
-              disabled title="認証移行中" onClick={handleDiscordSync}
+              disabled={!loaded || csvImportBusy || editBusy || lifecycleBusy || transferOptionBusy || !!editingMember} title="2480 Discordの在籍状況を同期" onClick={handleDiscordSync}
               className="px-3.5 py-2 bg-purple-700 hover:bg-purple-600 text-white rounded-lg text-xs font-medium transition shadow"
             >
               🤖 Discord連携
             </button>
             <button
-              disabled={!loaded || csvImportBusy || editBusy || !!editingMember} onClick={handleExportMembersCSV}
+              disabled={!loaded || csvImportBusy || editBusy || lifecycleBusy || !!editingMember} onClick={handleExportMembersCSV}
               className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-medium transition shadow"
             >
               📥 メンバーCSV出力（表示中のみ）
@@ -645,12 +661,12 @@ export default function MembersPage() {
                 type="file"
                 accept=".csv"
                 onChange={handleImportMembersCSV}
-                disabled={!loaded || csvImportBusy || editBusy || !!editingMember}
+                disabled={!loaded || csvImportBusy || editBusy || lifecycleBusy || !!editingMember}
                 className="hidden"
               />
             </label>
             <button
-              disabled={!loaded || csvImportBusy || editBusy || !!editingMember} onClick={() => {
+              disabled={!loaded || csvImportBusy || editBusy || lifecycleBusy || !!editingMember} onClick={() => {
                 setEditOriginal(null);
                 setMainSearch('');
                 setEditingMember({
@@ -836,7 +852,7 @@ export default function MembersPage() {
                     </td>
                     <td className="p-3 text-center">
                       <button
-                        disabled={!loaded || csvImportBusy || editBusy || !!editingMember || EXCLUDE_DISCORD_IDS.includes(member.discord_id) || !/^\d{1,20}$/.test(member.game_id || '')}
+                        disabled={!loaded || csvImportBusy || editBusy || lifecycleBusy || !!editingMember || EXCLUDE_DISCORD_IDS.includes(member.discord_id) || !/^\d{1,20}$/.test(member.game_id || '')}
                         onClick={() => { setEditOriginal({ ...member }); setMainSearch(''); setEditingMember({ ...member }); }}
                         className="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded font-medium shadow transition"
                       >
@@ -1354,7 +1370,7 @@ export default function MembersPage() {
                   <label className="flex items-center gap-2 cursor-pointer bg-[#0b0f19] p-3 rounded-lg border border-slate-800">
                     <input
                       type="checkbox"
-                      disabled title="Discord連携は移行中"
+                      disabled title="Discord連携ボタンで在籍状況を更新します"
                       checked={parseBoolean(editingMember.is_in_2275)}
                       onChange={(e) => setEditingMember({ ...editingMember, is_in_2275: e.target.checked })}
                       className="rounded bg-slate-900 border-slate-700 text-cyan-600 focus:ring-0"
