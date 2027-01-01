@@ -103,6 +103,171 @@ const formatSoldierDisplay = (soldier?: string | null, skill?: number | null): s
   return String(soldier);
 };
 
+// CSV: 現在のメンバー登録・編集画面に対応。認証・アクセス制御は参照専用。
+const MEMBER_CSV_HEADERS = [
+  'name', 'game_id', 'main_game_id', 'alliance', 'rank_role', 'status',
+  'fc_level', 'current_power', 'shield_soldier', 'spear_soldier', 'bow_soldier',
+  'T12skill_i', 'T12skill_l', 'T12skill_m', 'transfer', 'power_before_migration',
+  'discord_id', 'state', 'leader', 'is_in_2275', 'note', 'discord_checked', 'updated_at',
+];
+const MEMBER_CSV_READONLY = new Set(['game_id', 'discord_id', 'is_in_2275', 'discord_checked', 'status', 'updated_at']);
+const MEMBER_CSV_EDITABLE = MEMBER_CSV_HEADERS.filter((key) => !MEMBER_CSV_READONLY.has(key));
+const CSV_ROLE_OPTIONS = ['R4以上', 'R3', 'R2', 'R1'];
+const CSV_FC_OPTIONS = ['FC10', 'FC9', 'FC8', 'FC7', 'FC6 以下'];
+const CSV_SOLDIER_OPTIONS = ['FC10T12', 'FC10T11', 'FC9T11', 'FC8T11', 'FC7T11', 'FC6T11', 'FC5T11',
+  'FC10T10', 'FC9T10', 'FC8T10', 'FC7T10', 'FC6T10以下'];
+const CSV_TROOP_PAIRS = [
+  ['shield_soldier', 'T12skill_i'], ['spear_soldier', 'T12skill_l'], ['bow_soldier', 'T12skill_m'],
+];
+type MemberCsvValues = Record<string, string>;
+type MemberCsvPayload = Record<string, string | number | boolean | null>;
+type MemberCsvPlan = { line: number; gameId: string; existing: Member | null; payload: MemberCsvPayload; clears: number; clearFields: string[] };
+
+// RFC 4180形式: BOM、カンマ、引用符、複数行備考を扱う。
+function parseMemberCsv(text: string): { line: number; values: MemberCsvValues }[] {
+  const records: { line: number; cells: string[] }[] = [];
+  let cells: string[] = [], field = '', inQuotes = false, closed = false;
+  let line = 1, start = 1;
+  const source = text.replace(/^\uFEFF/, '');
+  function finishField() {
+    cells.push(field); field = ''; closed = false;
+  }
+  function finishRow() {
+    finishField();
+    if (cells.some((cell) => cell.trim() !== '')) records.push({ line: start, cells });
+    cells = [];
+  }
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (source[i + 1] === '"') { field += '"'; i++; }
+        else { inQuotes = false; closed = true; }
+      } else {
+        field += ch;
+        if (ch === '\n' || (ch === '\r' && source[i + 1] !== '\n')) line++;
+      }
+    } else if (ch === ',') {
+      finishField();
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && source[i + 1] === '\n') i++;
+      finishRow(); line++; start = line;
+    } else if (ch === '"') {
+      if (field !== '' || closed) throw new Error(line + '行目: 引用符の形式が不正です');
+      inQuotes = true;
+    } else {
+      if (closed) throw new Error(line + '行目: 引用符の後に余分な文字があります');
+      field += ch;
+    }
+  }
+  if (inQuotes) throw new Error(start + '行目: 引用符が閉じられていません');
+  if (cells.length || field !== '' || closed) finishRow();
+  if (records.length < 2) throw new Error('ヘッダーと1件以上のデータが必要です');
+  const headers = records[0].cells.map((x) => x.trim());
+  if (new Set(headers).size !== headers.length) throw new Error('CSVの列名が重複しています');
+  if (!headers.includes('game_id')) throw new Error('game_id 列が必要です');
+  const unknown = headers.filter((x) => !MEMBER_CSV_HEADERS.includes(x));
+  if (unknown.length) throw new Error('対応していない列: ' + unknown.join(', '));
+  const ids = new Set<string>();
+  return records.slice(1).map(({ line: rowLine, cells: row }) => {
+    if (row.length !== headers.length) throw new Error(rowLine + '行目: 列数が一致しません');
+    const values: MemberCsvValues = Object.fromEntries(headers.map((key, n) => [key, row[n]]));
+    const gameId = values.game_id.trim();
+    if (!/^\d+$/.test(gameId)) throw new Error(rowLine + '行目: ゲームIDは数字で入力してください');
+    if (ids.has(gameId)) throw new Error(rowLine + '行目: ゲームIDがCSV内で重複しています (' + gameId + ')');
+    ids.add(gameId); values.game_id = gameId;
+    return { line: rowLine, values };
+  });
+}
+
+function memberCsvCell(value: unknown): string {
+  let str = value == null ? '' : String(value);
+  // 表計算ソフトで文字列が数式として評価されないようにする。先頭の引用符も往復可能にする。
+  if (/^\s*[=+\-@]/.test(str) || /^['\t\r\n]/.test(str)) str = "'" + str;
+  return '"' + str.replace(/"/g, '""') + '"';
+}
+
+function decodeMemberCsvCell(value: string): string {
+  if (value.startsWith("'") && (/^\s*[=+\-@]/.test(value.slice(1)) || /^['\t\r\n]/.test(value.slice(1)))) {
+    return value.slice(1);
+  }
+  return value;
+}
+
+function makeMemberCsvPlan(
+  row: { line: number; values: MemberCsvValues },
+  existing: Member | null,
+  alliances: string[],
+  transfers: string[],
+): MemberCsvPlan {
+  const { line, values } = row;
+  const gameId = values.game_id;
+  const payload: MemberCsvPayload = {};
+  const fail = (message: string): never => { throw new Error(line + '行目 (' + gameId + '): ' + message); };
+  const same = (a: unknown, b: unknown) => (a == null || a === '' ? '' : String(a)) === (b == null || b === '' ? '' : String(b));
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(values, key);
+
+  if (existing && EXCLUDE_DISCORD_IDS.includes(String(existing.discord_id))) fail('対象外アカウントです');
+  const options: Record<string, string[]> = {
+    rank_role: CSV_ROLE_OPTIONS, fc_level: CSV_FC_OPTIONS,
+    shield_soldier: CSV_SOLDIER_OPTIONS, spear_soldier: CSV_SOLDIER_OPTIONS, bow_soldier: CSV_SOLDIER_OPTIONS,
+    alliance: alliances, transfer: transfers,
+  };
+  for (const key of MEMBER_CSV_EDITABLE) {
+    if (!has(key)) continue; // 列自体がなければ、更新しない。
+    const decoded = decodeMemberCsvCell(values[key]);
+    const raw = key === 'note' ? decoded : decoded.trim();
+    const blank = raw.trim() === '' || (key !== 'name' && key !== 'note' && ['-', '未設定', '未設定/空欄', 'nan'].includes(raw));
+    let value: string | number | boolean | null = blank ? null : raw;
+    if (key === 'name' && blank) fail('ゲームアカウント名は空欄にできません');
+    if (key === 'leader') {
+      if (blank || ['false', 'f', '0', 'no', 'n', '×', '✕'].includes(raw.toLowerCase())) value = false;
+      else if (['true', 't', '1', 'yes', 'y', '○', '〇'].includes(raw.toLowerCase())) value = true;
+      else fail('leader は TRUE または FALSE で入力してください');
+      if (existing && parseBoolean(existing.leader) === value) continue;
+    }
+    if (key.startsWith('T12skill_') && !blank) {
+      if (!/^[0-3]$/.test(raw)) fail(key + ' は 0〜3 で入力してください');
+      value = Number(raw);
+    }
+    if (key === 'main_game_id' && !blank && !/^\d+$/.test(raw) && !same(existing?.[key], value)) {
+      fail('メインアカウントにはゲームIDを入力してください');
+    }
+    if (existing && same(existing[key], value)) continue;
+    if (options[key] && value !== null && !options[key].includes(String(value))) {
+      fail(key + ' の値が現在のWeb選択肢にありません: ' + raw);
+    }
+    payload[key] = value;
+  }
+  if (!existing && !payload.name) fail('新規登録には name が必要です');
+  for (const [soldierKey, skillKey] of CSV_TROOP_PAIRS) {
+    const changedSoldier = Object.prototype.hasOwnProperty.call(payload, soldierKey);
+    const changedSkill = Object.prototype.hasOwnProperty.call(payload, skillKey);
+    if (existing && !changedSoldier && !changedSkill) continue;
+    const soldier = changedSoldier ? payload[soldierKey] : existing?.[soldierKey];
+    const skill = changedSkill ? payload[skillKey] : existing?.[skillKey];
+    if (soldier === 'FC10T12') {
+      if (skill == null || !/^[0-3]$/.test(String(skill))) fail(soldierKey + ' が FC10T12 の場合、' + skillKey + ' は 0〜3 が必要です');
+    } else {
+      if (changedSkill && skill != null) fail(skillKey + ' は FC10T12 の場合のみ設定できます');
+      if (changedSoldier && existing?.[skillKey] != null) payload[skillKey] = null;
+    }
+  }
+  const clearFields = existing ? Object.keys(payload).filter((key) =>
+    (payload[key] === null && existing[key] != null && existing[key] !== '') ||
+    (key === 'leader' && values.leader?.trim() === '' && parseBoolean(existing.leader) && payload.leader === false)
+  ) : [];
+  if (!existing) {
+    // 新規登録も認証はBot／運営者の個別操作に任せる。
+    Object.assign(payload, {
+      game_id: gameId, discord_id: 'no_discord_gameid_' + gameId,
+      status: 'active', is_in_2275: 'false', discord_checked: false,
+      leader: payload.leader ?? false,
+    });
+  }
+  return { line, gameId, existing, payload, clears: clearFields.length, clearFields };
+}
+
 export default function MembersPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
 
@@ -126,6 +291,8 @@ export default function MembersPage() {
 
   const [editingMember, setEditingMember] = useState<Member | null>(null);
   const memberFileInputRef = useRef<HTMLInputElement>(null);
+  const csvImportBusyRef = useRef(false);
+  const [csvImportBusy, setCsvImportBusy] = useState(false);
 
   useEffect(() => {
     try {
@@ -691,188 +858,106 @@ export default function MembersPage() {
     }
   };
 
-  const downloadCSV = (filename: string, headers: string[], rows: any[]) => {
-    const csvRows = [headers.join(',')];
-    rows.forEach((row) => {
-      const line = headers.map((key) => {
-        let val = row[key];
-        if (val === null || val === undefined) val = '';
-        const strVal = String(val);
-        const escaped = strVal.replace(/"/g, '""');
-        return `"${escaped}"`;
-      });
-      csvRows.push(line.join(','));
-    });
-
-    const csvContent = '\uFEFF' + csvRows.join('\n');
+  const handleExportMembersCSV = () => {
+    if (processedMembers.length === 0) return alert('出力するデータがありません');
+    const rows = processedMembers.map((row) => MEMBER_CSV_HEADERS.map((key) => memberCsvCell(row[key])).join(','));
+    const csvContent = '\uFEFF' + [MEMBER_CSV_HEADERS.join(','), ...rows].join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', filename);
+    const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    link.download = 'members_export_' + date + '.csv';
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handleExportMembersCSV = () => {
-    if (processedMembers.length === 0) return alert('出力するデータがありません');
-    const headers = [
-      'name', 'alliance', 'game_id', 'main_game_id', 'rank_role', 'fc_level',
-      'shield_soldier', 'T12skill_i', 'spear_soldier', 'T12skill_l', 'bow_soldier', 'T12skill_m', 'leader',
-      'current_power', 'power_before_migration', 'transfer', 'state',
-      'is_in_2275', 'status', 'discord_checked', 'note', 'updated_at'
-    ];
-    downloadCSV(`members_export_${new Date().toISOString().slice(0, 10)}.csv`, headers, processedMembers);
-  };
-
-  const parseCSVRows = (text: string) => {
-    const lines = text.split(/\r\n|\n/).filter((line) => line.trim() !== '');
-    if (lines.length < 2) return null;
-
-    const parseLine = (line: string): string[] => {
-      const result: string[] = [];
-      let cur = '';
-      let inQuotes = false;
-      for (let i = 0; i < line.length; i++) {
-        const char = line[i];
-        if (char === '"') {
-          if (inQuotes && line[i + 1] === '"') {
-            cur += '"';
-            i++;
-          } else {
-            inQuotes = !inQuotes;
-          }
-        } else if (char === ',' && !inQuotes) {
-          result.push(cur.trim());
-          cur = '';
-        } else {
-          cur += char;
-        }
-      }
-      result.push(cur.trim());
-      return result.map((v) => v.replace(/^"|"$/g, '').trim());
-    };
-
-    const headers = parseLine(lines[0]);
-    const rows = [];
-    for (let i = 1; i < lines.length; i++) {
-      const values = parseLine(lines[i]);
-      rows.push({ headers, values });
-    }
-    return { headers, rows };
-  };
-
-  const handleImportMembersCSV = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportMembersCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (evt) => {
-      const text = evt.target?.result as string;
-      const parsed = parseCSVRows(text);
-      if (!parsed) return alert('CSVデータが正しくありません');
-
-      const nowIso = new Date().toISOString();
-      const csvMap = new Map<string, any>();
-
-      for (const { headers, values } of parsed.rows) {
-        const rowData: any = {};
-        headers.forEach((header, index) => {
-          let val: any = values[index] ?? null;
-          if (val === '' || val === '未設定' || val === '未設定/空欄' || val === 'nan' || val === '-') {
-            val = null;
-          }
-          if (header === 'leader' || header === 'is_in_2275' || header === 'discord_checked') {
-            val = parseBoolean(val);
-          }
-          if ((header === 'T12skill_i' || header === 'T12skill_l' || header === 'T12skill_m') && val !== null) {
-            const num = Number(val);
-            val = isNaN(num) ? null : num;
-          }
-          if (header === 'power_before_migration' && (val === '' || val === null || val === '-')) {
-            val = null;
-          }
-          rowData[header] = val;
-        });
-
-        if (rowData.discord_id && EXCLUDE_DISCORD_IDS.includes(String(rowData.discord_id))) {
-          continue;
-        }
-
-        if (rowData.name) {
-          if (!rowData.discord_id || String(rowData.discord_id).trim() === "") {
-            rowData.discord_id = rowData.game_id
-              ? `no_discord_gameid_${rowData.game_id}`
-              : `temp_${Math.random().toString(36).substring(2, 11)}`;
-          }
-          const uniqueKey = rowData.game_id ? `game_${rowData.game_id}` : `discord_${rowData.discord_id}`;
-          csvMap.set(uniqueKey, rowData);
+    e.target.value = '';
+    if (!file || csvImportBusyRef.current) return;
+    csvImportBusyRef.current = true;
+    setCsvImportBusy(true);
+    try {
+      const rows = parseMemberCsv(await file.text());
+      // DBの最新レコードを取得し、対象の重複・入力値を全件確認してから書き込む。
+      const requestedIds = new Set(rows.map((row) => row.values.game_id));
+      for (const member of members) {
+        const rawId = String(member.game_id ?? '');
+        if (rawId !== rawId.trim() && requestedIds.has(rawId.trim())) {
+          throw new Error('既存DBのゲームIDに前後の空白があります。個別編集で確認してください: ' + rawId.trim());
         }
       }
+      const byId = new Map<string, Member>();
+      for (let offset = 0; offset < rows.length; offset += 50) {
+        const ids = rows.slice(offset, offset + 50).map((row) => row.values.game_id);
+        const { data, error } = await supabase.from('members').select('*').in('game_id', ids);
+        if (error) throw error;
+        for (const member of data || []) {
+          if (byId.has(member.game_id)) throw new Error('DB内のゲームIDが重複しています: ' + member.game_id);
+          byId.set(member.game_id, member);
+        }
+      }
+      const plans = rows.map((row) => makeMemberCsvPlan(row, byId.get(row.values.game_id) || null, allianceOptions, transferOptions));
+      const inserts = plans.filter((plan) => !plan.existing);
+      const updates = plans.filter((plan) => plan.existing && Object.keys(plan.payload).length > 0);
+      const unchanged = plans.length - inserts.length - updates.length;
+      const clears = updates.reduce((sum, plan) => sum + plan.clears, 0);
+      if (!inserts.length && !updates.length) {
+        alert('変更対象はありません。\nDiscord ID・参加状況・ステータスなどの参照専用列は変更されません。');
+        return;
+      }
+      const newNames = inserts.slice(0, 8).map((plan) => plan.gameId + ' ' + plan.payload.name).join('\n');
+      const clearDetails = updates.filter((plan) => plan.clears > 0).slice(0, 5).map((plan) =>
+        plan.gameId + ': ' + plan.clearFields.join(', ')
+      ).join('\n');
+      if (!window.confirm(
+        'CSV取り込みを実行しますか？\n\n新規登録: ' + inserts.length + '件\n更新: ' + updates.length +
+        '件\n変更なし: ' + unchanged + '件\n空欄による既存値の消去: ' + clears + '項目\n削除: 0件\n\n' +
+        'Discord連携・参加状況・ステータス・Web権限は変更しません。列がない項目は維持します。' +
+        (newNames ? '\n\n新規登録対象（最大8件）:\n' + newNames : '') +
+        (clearDetails ? '\n\n消去対象の例（最大5件）:\n' + clearDetails : '')
+      )) return;
 
-      let successCount = 0;
-      let failureCount = 0;
-      for (const [, csvRow] of csvMap) {
+      let inserted = 0, updated = 0;
+      const failures: string[] = [];
+      for (const plan of [...updates, ...inserts]) {
         try {
-          // ゲームIDを優先し、Discord IDで別のゲームアカウントを更新しない。
-          let existing = null;
-          if (csvRow.game_id) {
-            const { data, error } = await supabase
-              .from('members')
-              .select('*')
-              .eq('game_id', csvRow.game_id)
-              .maybeSingle();
-            if (error) throw error;
-            existing = data;
-          } else if (csvRow.discord_id && !String(csvRow.discord_id).startsWith('temp_')) {
-            const { data, error } = await supabase
-              .from('members')
-              .select('*')
-              .eq('discord_id', csvRow.discord_id)
-              .maybeSingle();
-            if (error) throw error;
-            existing = data;
-          }
-
-          if (existing) {
-            // CSVはゲーム内の情報のみ更新。認証データと識別子は保持する。
-            const gameData = { ...csvRow };
-            delete gameData.discord_id;
-            delete gameData.is_in_2275;
-            delete gameData.discord_checked;
-            delete gameData.game_id;
-            let query = supabase.from('members')
-              .update({ ...gameData, updated_at: nowIso });
-            query = existing.game_id == null
-              ? query.is('game_id', null) : query.eq('game_id', existing.game_id);
-            query = existing.discord_id == null
-              ? query.is('discord_id', null) : query.eq('discord_id', existing.discord_id);
+          const nowIso = new Date().toISOString();
+          if (plan.existing) {
+            let query = supabase.from('members').update({ ...plan.payload, updated_at: nowIso })
+              .eq('game_id', plan.gameId);
+            query = plan.existing.discord_id == null ? query.is('discord_id', null) : query.eq('discord_id', plan.existing.discord_id);
+            query = plan.existing.updated_at == null ? query.is('updated_at', null) : query.eq('updated_at', plan.existing.updated_at);
             const { error } = await query.select('game_id').single();
-            if (error) throw error;
+            if (error) throw new Error('更新できませんでした。最新のデータを出力して再確認してください: ' + error.message);
+            updated++;
           } else {
-            // 新規登録でも、別のゲームIDのDiscord IDを流用しない。
-            const { data: duplicate, error: lookupError } = await supabase
-              .from('members').select('game_id')
-              .eq('discord_id', csvRow.discord_id).limit(1);
-            if (lookupError) throw lookupError;
-            if (duplicate?.length) throw new Error('Discord IDが別のレコードに登録済みです');
-            const { error } = await supabase.from('members')
-              .insert([{ ...csvRow, updated_at: nowIso }]);
+            // プレビュー後に登録・連携が進んでいた場合は、上書きせず要確認にする。
+            const { data: sameGame, error: gameError } = await supabase.from('members').select('game_id').eq('game_id', plan.gameId).limit(1);
+            if (gameError) throw gameError;
+            const { data: sameDiscord, error: discordError } = await supabase.from('members').select('game_id').eq('discord_id', plan.payload.discord_id).limit(1);
+            if (discordError) throw discordError;
+            if (sameGame?.length || sameDiscord?.length) throw new Error('既に登録されています。最新データで再確認してください');
+            const { error } = await supabase.from('members').insert({ ...plan.payload, updated_at: nowIso }).select('game_id').single();
             if (error) throw error;
+            inserted++;
           }
-          successCount++;
         } catch (error: any) {
-          failureCount++;
-          console.error('CSVインポートエラー:', csvRow.game_id, error.message);
+          failures.push(plan.line + '行目 (' + plan.gameId + '): ' + (error?.message || String(error)));
         }
       }
-
-      alert(`CSVの取り込みが完了しました（成功: ${successCount}件 / 要確認: ${failureCount}件）`);
-      setEditingMember(null);
-      fetchData();
-    };
-    reader.readAsText(file);
+      alert('CSV取り込み結果\n新規登録: ' + inserted + '件\n更新: ' + updated + '件\n変更なし: ' + unchanged +
+        '件\n要確認: ' + failures.length + '件' + (failures.length ? '\n\n' + failures.join('\n') : ''));
+      await fetchData();
+    } catch (error: any) {
+      alert('取り込み処理を中止しました。入力値・DBの状態を確認してください。\n' + (error?.message || String(error)));
+    } finally {
+      csvImportBusyRef.current = false;
+      setCsvImportBusy(false);
+    }
   };
 
   const handleAddTransferOption = async () => {
@@ -1013,15 +1098,16 @@ export default function MembersPage() {
               onClick={handleExportMembersCSV}
               className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-medium transition shadow"
             >
-              📥 メンバーCSV出力
+              📥 メンバーCSV出力（表示中のみ）
             </button>
             <label className="px-3.5 py-2 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg text-xs font-medium transition shadow cursor-pointer">
-              📤 メンバーCSV取込
+              {csvImportBusy ? 'CSV取り込み中…' : '📤 メンバーCSV取込'}
               <input
                 ref={memberFileInputRef}
                 type="file"
                 accept=".csv"
                 onChange={handleImportMembersCSV}
+                disabled={csvImportBusy}
                 className="hidden"
               />
             </label>
