@@ -2,274 +2,22 @@
 'use client';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { useAuth } from '@/components/AuthContext';
+import { type Member, type SortKey, parseBoolean, formatSoldierDisplay, MEMBER_CSV_HEADERS, memberCsvCell, parseMemberCsv, makeMemberCsvPlan } from '@/lib/glx-member-csv';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
-
-export interface Member {
-  discord_id: string;
-  name: string;
-  game_id?: string;
-  main_game_id?: string;
-  alliance?: string | null;
-  rank_role?: string | null;
-  fc_level?: string | null;
-  shield_soldier?: string | null;
-  spear_soldier?: string | null;
-  bow_soldier?: string | null;
-  T12skill_i?: number | null;
-  T12skill_l?: number | null;
-  T12skill_m?: number | null;
-  leader?: boolean;
-  power_before_migration?: string;
-  current_power?: string;
-  transfer?: string;
-  state?: string;
-  status?: string;
-  is_hidden?: boolean;
-  is_in_2275?: boolean;
-  info_sharing?: boolean;
-  discord_checked?: boolean;
-  note?: string;
-  updated_at?: string;
-  planet?: number;
-  hero_hendrik?: number;
-  hero_gatto?: number;
-  hero_gordon?: number;
-  hero_muming?: number;
-  hero_renee?: number;
-  hero_norah?: number;
-  hero_mia?: number;
-  hero_phily?: number;
-  hero_zinman?: number;
-  gareth_2?: number;
-  gareth_3?: number;
-  gareth_4?: number;
-  gen_discord?: boolean;
-  bear?: string;
-  [key: string]: any;
-}
-
-export type SortKey =
-  | 'work_checked_str'
-  | 'name'
-  | 'alliance'
-  | 'game_id'
-  | 'main_game_id_name'
-  | 'rank_role'
-  | 'fc_level'
-  | 'shield_soldier'
-  | 'spear_soldier'
-  | 'bow_soldier'
-  | 'leader'
-  | 'current_power'
-  | 'power_before_migration'
-  | 'transfer'
-  | 'state'
-  | 'status'
-  | 'banned_str'
-  | 'access_str'
-  | 'is_in_2275_str'
-  | 'note'
-  | 'updated_at';
-
-const EXCLUDE_DISCORD_IDS = [
-  '916300992612540467',
-  '1445732867895201923',
-  '917633605684056085',
-  '1263059654917750784',
-  '1154813675803263076',
-];
-
-const parseBoolean = (val: any): boolean => {
-  if (val === true || val === 1 || val === '1') return true;
-  if (typeof val === 'string') {
-    const lower = val.trim().toLowerCase();
-    if (lower === 'true' || lower === 't' || lower === 'yes' || lower === 'y' || lower === '○' || lower === '〇') {
-      return true;
-    }
-  }
-  return false;
-};
-
-const formatSoldierDisplay = (soldier?: string | null, skill?: number | null): string => {
-  if (!soldier || soldier === '' || soldier === '未設定/空欄') return '-';
-  if (soldier === 'FC10T12' && skill !== null && skill !== undefined && String(skill) !== '') {
-    return `${soldier}(${skill})`;
-  }
-  return String(soldier);
-};
-
-// CSV: 現在のメンバー登録・編集画面に対応。認証・アクセス制御は参照専用。
-const MEMBER_CSV_HEADERS = [
-  'name', 'game_id', 'main_game_id', 'alliance', 'rank_role', 'status',
-  'fc_level', 'current_power', 'shield_soldier', 'spear_soldier', 'bow_soldier',
-  'T12skill_i', 'T12skill_l', 'T12skill_m', 'transfer', 'power_before_migration',
-  'discord_id', 'state', 'leader', 'is_in_2275', 'note', 'discord_checked', 'updated_at',
-];
-const MEMBER_CSV_READONLY = new Set(['game_id', 'discord_id', 'is_in_2275', 'discord_checked', 'status', 'updated_at']);
-const MEMBER_CSV_EDITABLE = MEMBER_CSV_HEADERS.filter((key) => !MEMBER_CSV_READONLY.has(key));
-const CSV_ROLE_OPTIONS = ['R4以上', 'R3', 'R2', 'R1'];
-const CSV_FC_OPTIONS = ['FC10', 'FC9', 'FC8', 'FC7', 'FC6 以下'];
-const CSV_SOLDIER_OPTIONS = ['FC10T12', 'FC10T11', 'FC9T11', 'FC8T11', 'FC7T11', 'FC6T11', 'FC5T11',
-  'FC10T10', 'FC9T10', 'FC8T10', 'FC7T10', 'FC6T10以下'];
-const CSV_TROOP_PAIRS = [
-  ['shield_soldier', 'T12skill_i'], ['spear_soldier', 'T12skill_l'], ['bow_soldier', 'T12skill_m'],
-];
-type MemberCsvValues = Record<string, string>;
-type MemberCsvPayload = Record<string, string | number | boolean | null>;
-type MemberCsvPlan = { line: number; gameId: string; existing: Member | null; payload: MemberCsvPayload; clears: number; clearFields: string[] };
-
-// RFC 4180形式: BOM、カンマ、引用符、複数行備考を扱う。
-function parseMemberCsv(text: string): { line: number; values: MemberCsvValues }[] {
-  const records: { line: number; cells: string[] }[] = [];
-  let cells: string[] = [], field = '', inQuotes = false, closed = false;
-  let line = 1, start = 1;
-  const source = text.replace(/^\uFEFF/, '');
-  function finishField() {
-    cells.push(field); field = ''; closed = false;
-  }
-  function finishRow() {
-    finishField();
-    if (cells.some((cell) => cell.trim() !== '')) records.push({ line: start, cells });
-    cells = [];
-  }
-  for (let i = 0; i < source.length; i++) {
-    const ch = source[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (source[i + 1] === '"') { field += '"'; i++; }
-        else { inQuotes = false; closed = true; }
-      } else {
-        field += ch;
-        if (ch === '\n' || (ch === '\r' && source[i + 1] !== '\n')) line++;
-      }
-    } else if (ch === ',') {
-      finishField();
-    } else if (ch === '\r' || ch === '\n') {
-      if (ch === '\r' && source[i + 1] === '\n') i++;
-      finishRow(); line++; start = line;
-    } else if (ch === '"') {
-      if (field !== '' || closed) throw new Error(line + '行目: 引用符の形式が不正です');
-      inQuotes = true;
-    } else {
-      if (closed) throw new Error(line + '行目: 引用符の後に余分な文字があります');
-      field += ch;
-    }
-  }
-  if (inQuotes) throw new Error(start + '行目: 引用符が閉じられていません');
-  if (cells.length || field !== '' || closed) finishRow();
-  if (records.length < 2) throw new Error('ヘッダーと1件以上のデータが必要です');
-  const headers = records[0].cells.map((x) => x.trim());
-  if (new Set(headers).size !== headers.length) throw new Error('CSVの列名が重複しています');
-  if (!headers.includes('game_id')) throw new Error('game_id 列が必要です');
-  const unknown = headers.filter((x) => !MEMBER_CSV_HEADERS.includes(x));
-  if (unknown.length) throw new Error('対応していない列: ' + unknown.join(', '));
-  const ids = new Set<string>();
-  return records.slice(1).map(({ line: rowLine, cells: row }) => {
-    if (row.length !== headers.length) throw new Error(rowLine + '行目: 列数が一致しません');
-    const values: MemberCsvValues = Object.fromEntries(headers.map((key, n) => [key, row[n]]));
-    const gameId = values.game_id.trim();
-    if (!/^\d+$/.test(gameId)) throw new Error(rowLine + '行目: ゲームIDは数字で入力してください');
-    if (ids.has(gameId)) throw new Error(rowLine + '行目: ゲームIDがCSV内で重複しています (' + gameId + ')');
-    ids.add(gameId); values.game_id = gameId;
-    return { line: rowLine, values };
-  });
-}
-
-function memberCsvCell(value: unknown): string {
-  let str = value == null ? '' : String(value);
-  // 表計算ソフトで文字列が数式として評価されないようにする。先頭の引用符も往復可能にする。
-  if (/^\s*[=+\-@]/.test(str) || /^['\t\r\n]/.test(str)) str = "'" + str;
-  return '"' + str.replace(/"/g, '""') + '"';
-}
-
-function decodeMemberCsvCell(value: string): string {
-  if (value.startsWith("'") && (/^\s*[=+\-@]/.test(value.slice(1)) || /^['\t\r\n]/.test(value.slice(1)))) {
-    return value.slice(1);
-  }
-  return value;
-}
-
-function makeMemberCsvPlan(
-  row: { line: number; values: MemberCsvValues },
-  existing: Member | null,
-  alliances: string[],
-  transfers: string[],
-): MemberCsvPlan {
-  const { line, values } = row;
-  const gameId = values.game_id;
-  const payload: MemberCsvPayload = {};
-  const fail = (message: string): never => { throw new Error(line + '行目 (' + gameId + '): ' + message); };
-  const same = (a: unknown, b: unknown) => (a == null || a === '' ? '' : String(a)) === (b == null || b === '' ? '' : String(b));
-  const has = (key: string) => Object.prototype.hasOwnProperty.call(values, key);
-
-  if (existing && EXCLUDE_DISCORD_IDS.includes(String(existing.discord_id))) fail('対象外アカウントです');
-  const options: Record<string, string[]> = {
-    rank_role: CSV_ROLE_OPTIONS, fc_level: CSV_FC_OPTIONS,
-    shield_soldier: CSV_SOLDIER_OPTIONS, spear_soldier: CSV_SOLDIER_OPTIONS, bow_soldier: CSV_SOLDIER_OPTIONS,
-    alliance: alliances, transfer: transfers,
-  };
-  for (const key of MEMBER_CSV_EDITABLE) {
-    if (!has(key)) continue; // 列自体がなければ、更新しない。
-    const decoded = decodeMemberCsvCell(values[key]);
-    const raw = key === 'note' ? decoded : decoded.trim();
-    const blank = raw.trim() === '' || (key !== 'name' && key !== 'note' && ['-', '未設定', '未設定/空欄', 'nan'].includes(raw));
-    let value: string | number | boolean | null = blank ? null : raw;
-    if (key === 'name' && blank) fail('ゲームアカウント名は空欄にできません');
-    if (key === 'leader') {
-      if (blank || ['false', 'f', '0', 'no', 'n', '×', '✕'].includes(raw.toLowerCase())) value = false;
-      else if (['true', 't', '1', 'yes', 'y', '○', '〇'].includes(raw.toLowerCase())) value = true;
-      else fail('leader は TRUE または FALSE で入力してください');
-      if (existing && parseBoolean(existing.leader) === value) continue;
-    }
-    if (key.startsWith('T12skill_') && !blank) {
-      if (!/^[0-3]$/.test(raw)) fail(key + ' は 0〜3 で入力してください');
-      value = Number(raw);
-    }
-    if (key === 'main_game_id' && !blank && !/^\d+$/.test(raw) && !same(existing?.[key], value)) {
-      fail('メインアカウントにはゲームIDを入力してください');
-    }
-    if (existing && same(existing[key], value)) continue;
-    if (options[key] && value !== null && !options[key].includes(String(value))) {
-      fail(key + ' の値が現在のWeb選択肢にありません: ' + raw);
-    }
-    payload[key] = value;
-  }
-  if (!existing && !payload.name) fail('新規登録には name が必要です');
-  for (const [soldierKey, skillKey] of CSV_TROOP_PAIRS) {
-    const changedSoldier = Object.prototype.hasOwnProperty.call(payload, soldierKey);
-    const changedSkill = Object.prototype.hasOwnProperty.call(payload, skillKey);
-    if (existing && !changedSoldier && !changedSkill) continue;
-    const soldier = changedSoldier ? payload[soldierKey] : existing?.[soldierKey];
-    const skill = changedSkill ? payload[skillKey] : existing?.[skillKey];
-    if (soldier === 'FC10T12') {
-      if (skill == null || !/^[0-3]$/.test(String(skill))) fail(soldierKey + ' が FC10T12 の場合、' + skillKey + ' は 0〜3 が必要です');
-    } else {
-      if (changedSkill && skill != null) fail(skillKey + ' は FC10T12 の場合のみ設定できます');
-      if (changedSoldier && existing?.[skillKey] != null) payload[skillKey] = null;
-    }
-  }
-  const clearFields = existing ? Object.keys(payload).filter((key) =>
-    (payload[key] === null && existing[key] != null && existing[key] !== '') ||
-    (key === 'leader' && values.leader?.trim() === '' && parseBoolean(existing.leader) && payload.leader === false)
-  ) : [];
-  if (!existing) {
-    // 新規登録も認証はBot／運営者の個別操作に任せる。
-    Object.assign(payload, {
-      game_id: gameId, discord_id: 'no_discord_gameid_' + gameId,
-      status: 'active', is_in_2275: 'false', discord_checked: false,
-      leader: payload.leader ?? false,
-    });
-  }
-  return { line, gameId, existing, payload, clears: clearFields.length, clearFields };
+async function membersRequest(body?: Record<string, unknown>) {
+  const res = await fetch('/api/glx-members', body ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store',
+  } : { cache: 'no-store' });
+  const data = await res.json();
+  if (!res.ok || data.status !== 'ok') throw new Error(data.message || 'メンバー情報を取得・更新できませんでした');
+  return data;
 }
 
 export default function MembersPage() {
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const { user: currentUser, role } = useAuth();
+  const [loadError, setLoadError] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   const [members, setMembers] = useState<Member[]>([]);
   const [allianceOptions, setAllianceOptions] = useState<string[]>([]);
@@ -294,73 +42,25 @@ export default function MembersPage() {
   const csvImportBusyRef = useRef(false);
   const [csvImportBusy, setCsvImportBusy] = useState(false);
 
-  useEffect(() => {
-    try {
-      const storedUser = localStorage.getItem('supabase_user');
-      if (storedUser) {
-        setCurrentUser(JSON.parse(storedUser));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }, []);
-
   const fetchData = async () => {
-    const { data: memberData } = await supabase
-      .from('members')
-      .select('*')
-      .order('rank_role', { ascending: true });
-
-    if (memberData) {
-      const normalized = memberData.map((m) => ({
-        ...m,
-        is_in_2275: parseBoolean(m.is_in_2275),
-        leader: parseBoolean(m.leader),
-        discord_checked: parseBoolean(m.discord_checked),
-        is_hidden: parseBoolean(m.is_hidden),
-      }));
-      setMembers(normalized);
-    }
-
-    const { data: allianceData, error: allianceError } = await supabase
-      .from('alliance_list')
-      .select('alliance, display_order')
-      .order('display_order', { ascending: true });
-
-    if (allianceError) {
-      console.error('同盟マスタの取得に失敗しました:', allianceError.message);
-    } else if (allianceData) {
-      const names = allianceData
-        .map((row) => row.alliance)
-        .filter((name): name is string => typeof name === 'string' && name.trim() !== '');
-      setAllianceOptions(names);
-    }
-
-    const { data: profileData } = await supabase
-      .from('profiles')
-      .select('game_id, banned');
-    if (profileData) {
-      const bMap: Record<string, boolean> = {};
-      profileData.forEach((p) => {
-        if (p.game_id) {
-          bMap[String(p.game_id)] = !!p.banned;
-        }
-      });
-      setProfileBannedMap(bMap);
-    }
-
-    const { data: transferData } = await supabase
-      .from('transfer_options')
-      .select('label')
-      .order('created_at', { ascending: true });
-    if (transferData) {
-      setTransferOptions(transferData.map((t) => t.label));
+    setLoaded(false);
+    setLoadError(false);
+    try {
+      const data = await membersRequest();
+      setMembers(data.members.map((m: Member) => ({
+        ...m, is_in_2275: parseBoolean(m.is_in_2275), leader: parseBoolean(m.leader),
+        discord_checked: parseBoolean(m.discord_checked), is_hidden: parseBoolean(m.is_hidden),
+      })));
+      setAllianceOptions(data.alliances);
+      setTransferOptions(data.transfers);
+      setProfileBannedMap(Object.fromEntries(data.profiles.filter((p: any) => p.game_id).map((p: any) => [String(p.game_id), !!p.banned])));
+      setLoaded(true);
+    } catch {
+      setMembers([]);
+      setLoadError(true);
     }
   };
-
-  useEffect(() => {
-    fetchData();
-  }, []);
+  useEffect(() => { void fetchData(); }, []);
 
   const uncheckDiscordMembers = useMemo(() => {
     return members.filter((m) => m.status === 'left' && !m.discord_checked);
@@ -569,294 +269,14 @@ export default function MembersPage() {
     }
   };
 
-  const handleMarkDiscordChecked = async (discordId: string) => {
-    const { error } = await supabase
-      .from('members')
-      .update({ discord_checked: true })
-      .eq('discord_id', discordId);
-
-    if (error) {
-      alert('更新に失敗しました: ' + error.message);
-      return;
-    }
-    fetchData();
-  };
-
-  const handleBatchMarkDiscordChecked = async () => {
-    const targetDiscordIds = Object.keys(discordCheckRows).filter((id) => discordCheckRows[id]);
-    if (targetDiscordIds.length === 0) {
-      alert('確認完了にするメンバーを選択してください');
-      return;
-    }
-
-    const { error } = await supabase
-      .from('members')
-      .update({ discord_checked: true })
-      .in('discord_id', targetDiscordIds);
-
-    if (error) {
-      alert('一括更新に失敗しました: ' + error.message);
-      return;
-    }
-
-    setDiscordCheckRows({});
-    alert(`${targetDiscordIds.length}件のDiscord確認を完了しました`);
-    fetchData();
-  };
-
-  const handleSaveMember = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingMember) return;
-
-    const isShieldT12 = editingMember.shield_soldier === 'FC10T12';
-    const isSpearT12 = editingMember.spear_soldier === 'FC10T12';
-    const isBowT12 = editingMember.bow_soldier === 'FC10T12';
-
-    if (isShieldT12 && (editingMember.T12skill_i === null || editingMember.T12skill_i === undefined || String(editingMember.T12skill_i) === '')) {
-      alert('盾兵でFC10T12を選択した場合は「盾兵T12スキル」を選択してください');
-      return;
-    }
-    if (isSpearT12 && (editingMember.T12skill_l === null || editingMember.T12skill_l === undefined || String(editingMember.T12skill_l) === '')) {
-      alert('槍兵でFC10T12を選択した場合は「槍兵T12スキル」を選択してください');
-      return;
-    }
-    if (isBowT12 && (editingMember.T12skill_m === null || editingMember.T12skill_m === undefined || String(editingMember.T12skill_m) === '')) {
-      alert('弓兵でFC10T12を選択した場合は「弓兵T12スキル」を選択してください');
-      return;
-    }
-
-    const payloadToSave = {
-      ...editingMember,
-      transfer: editingMember.transfer === '' ? undefined : editingMember.transfer,
-      alliance: editingMember.alliance === '' ? null : editingMember.alliance,
-      rank_role: editingMember.rank_role === '' ? null : editingMember.rank_role,
-      fc_level: editingMember.fc_level === '' ? null : editingMember.fc_level,
-      shield_soldier: editingMember.shield_soldier === '' ? null : editingMember.shield_soldier,
-      spear_soldier: editingMember.spear_soldier === '' ? null : editingMember.spear_soldier,
-      bow_soldier: editingMember.bow_soldier === '' ? null : editingMember.bow_soldier,
-      T12skill_i: isShieldT12 && editingMember.T12skill_i !== null && editingMember.T12skill_i !== undefined && String(editingMember.T12skill_i) !== '' ? Number(editingMember.T12skill_i) : null,
-      T12skill_l: isSpearT12 && editingMember.T12skill_l !== null && editingMember.T12skill_l !== undefined && String(editingMember.T12skill_l) !== '' ? Number(editingMember.T12skill_l) : null,
-      T12skill_m: isBowT12 && editingMember.T12skill_m !== null && editingMember.T12skill_m !== undefined && String(editingMember.T12skill_m) !== '' ? Number(editingMember.T12skill_m) : null,
-      power_before_migration: (editingMember.power_before_migration === '' || editingMember.power_before_migration === null || editingMember.power_before_migration === undefined) ? null : editingMember.power_before_migration,
-      is_in_2275: parseBoolean(editingMember.is_in_2275),
-      leader: parseBoolean(editingMember.leader),
-      discord_checked: parseBoolean(editingMember.discord_checked),
-    };
-
-    let existingRecord = null;
-    if (editingMember.discord_id && !editingMember.discord_id.startsWith('temp_')) {
-      const { data } = await supabase
-        .from('members')
-        .select('*')
-        .eq('discord_id', editingMember.discord_id)
-        .maybeSingle();
-      existingRecord = data;
-    }
-
-    if (!existingRecord && editingMember.game_id) {
-      const { data } = await supabase
-        .from('members')
-        .select('*')
-        .eq('game_id', editingMember.game_id)
-        .maybeSingle();
-      existingRecord = data;
-    }
-
-    if (!existingRecord && (!editingMember.discord_id || editingMember.discord_id.startsWith('temp_'))) {
-      payloadToSave.discord_id = editingMember.game_id
-        ? `no_discord_gameid_${editingMember.game_id}`
-        : `temp_${Math.random().toString(36).substring(2, 11)}`;
-    }
-
-    let isChanged = false;
-    if (existingRecord) {
-      for (const key of Object.keys(payloadToSave)) {
-        if (key === 'updated_at') continue;
-        if ((payloadToSave as Record<string, any>)[key] !== existingRecord[key]) {
-          isChanged = true;
-          break;
-        }
-      }
-    } else {
-      isChanged = true;
-    }
-
-    const nowIso = new Date().toISOString();
-    const payload = {
-      ...payloadToSave,
-      updated_at: isChanged ? nowIso : (existingRecord?.updated_at || nowIso),
-    };
-
-    let error;
-    if (existingRecord) {
-      const res = await supabase
-        .from('members')
-        .update(payload)
-        .eq('discord_id', existingRecord.discord_id);
-      error = res.error;
-    } else {
-      const res = await supabase
-        .from('members')
-        .insert([payload]);
-      error = res.error;
-    }
-
-    if (error) {
-      return alert('保存に失敗しました: ' + error.message);
-    }
-
-    const isLeft = editingMember.status === 'left';
-    if (editingMember.game_id) {
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .update({ banned: isLeft })
-        .eq('game_id', editingMember.game_id);
-
-      if (profileError) {
-        console.error('Profilesのbanned更新に失敗しました:', profileError.message);
-      }
-    }
-
-    setEditingMember(null);
-    fetchData();
-  };
-
-  const handleDeleteMember = async () => {
-    if (!editingMember) return;
-
-    if (editingMember.discord_id && editingMember.discord_id.startsWith('temp_')) {
-      setEditingMember(null);
-      return;
-    }
-
-    const confirmed = window.confirm(`本当に「${editingMember.name || 'このメンバー'}」を削除してもよろしいですか？`);
-    if (!confirmed) return;
-
-    let error = null;
-
-    if (editingMember.discord_id) {
-      const res = await supabase
-        .from('members')
-        .delete()
-        .eq('discord_id', editingMember.discord_id);
-      error = res.error;
-    }
-
-    if ((error || !editingMember.discord_id) && editingMember.game_id) {
-      const res = await supabase
-        .from('members')
-        .delete()
-        .eq('game_id', editingMember.game_id);
-      error = res.error;
-    }
-
-    if (error) {
-      alert('削除に失敗しました: ' + error.message);
-      return;
-    }
-
-    alert('メンバーを削除しました');
-    setEditingMember(null);
-    fetchData();
-  };
-
-  const handleDiscordSync = async () => {
-    try {
-      const response = await fetch('/api/discord/sync', {
-        method: 'POST',
-      });
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.error || 'Discord連携に失敗しました。');
-      }
-
-      alert(`Discord連携が完了しました！（更新: ${result.updatedCount || 0}件）`);
-      fetchData();
-    } catch (err: any) {
-      alert('Discord連携に失敗しました: ' + (err.message || err));
-    }
-  };
-
-  const handleSyncProfiles = async () => {
-    try {
-      const { data: memberList, error: mError } = await supabase
-        .from('members')
-        .select('discord_id, game_id, name, rank_role, status')
-        .limit(5000);
-
-      if (mError) {
-        alert('membersテーブルの取得に失敗しました: ' + mError.message);
-        return;
-      }
-
-      if (!memberList || memberList.length === 0) {
-        alert('membersテーブルにデータが見つかりませんでした。');
-        return;
-      }
-
-      const { data: existingProfiles, error: pError } = await supabase
-        .from('profiles')
-        .select('game_id')
-        .limit(5000);
-
-      if (pError) {
-        alert('profilesテーブルの取得に失敗しました: ' + pError.message);
-        return;
-      }
-
-      const existingGameIds = new Set(
-        existingProfiles?.map(p => String(p.game_id).trim()).filter(Boolean)
-      );
-
-      const newProfilesToInsert = [];
-
-      for (const member of memberList) {
-        if (!member.game_id) continue;
-        if (member.discord_id && EXCLUDE_DISCORD_IDS.includes(String(member.discord_id))) continue;
-
-        const memberGameIdStr = String(member.game_id).trim();
-        if (existingGameIds.has(memberGameIdStr)) continue;
-
-        const randomPassword = Math.random().toString(36).slice(-8) + Math.random().toString(36).slice(-4);
-        const statusVal = (member.status || '').trim().toLowerCase();
-        const isBanned = statusVal === 'left';
-
-        newProfilesToInsert.push({
-          id: crypto.randomUUID(),
-          discord_id: member.discord_id || null,
-          game_id: member.game_id,
-          name: member.name || null,
-          password: randomPassword,
-          web_role: 'member',
-          rank_role: member.rank_role || 'R1',
-          created_at: new Date().toISOString(),
-          banned: isBanned,
-        });
-
-        existingGameIds.add(memberGameIdStr);
-      }
-
-      if (newProfilesToInsert.length === 0) {
-        alert('追加すべき新規メンバーはありませんでした。（全員登録済みです）');
-        return;
-      }
-
-      const { error: insertError } = await supabase
-        .from('profiles')
-        .insert(newProfilesToInsert);
-
-      if (insertError) {
-        alert('プロファイルの登録に失敗しました: ' + insertError.message);
-        return;
-      }
-
-      alert(`同期が完了しました。\n新規追加: ${newProfilesToInsert.length} 件`);
-      fetchData();
-    } catch (err: any) {
-      alert('エラーが発生しました: ' + (err.message || JSON.stringify(err)));
-    }
-  };
+  // Legacy mutations are intentionally not available until their own authenticated APIs are migrated.
+  const unavailable = () => alert('この機能は認証移行中です。');
+  const handleMarkDiscordChecked = (_id: string) => unavailable();
+  const handleBatchMarkDiscordChecked = unavailable;
+  const handleSaveMember = (e: React.FormEvent) => { e.preventDefault(); unavailable(); };
+  const handleDeleteMember = unavailable;
+  const handleDiscordSync = unavailable;
+  const handleSyncProfiles = unavailable;
 
   const handleExportMembersCSV = () => {
     if (processedMembers.length === 0) return alert('出力するデータがありません');
@@ -883,24 +303,18 @@ export default function MembersPage() {
     try {
       const rows = parseMemberCsv(await file.text());
       // DBの最新レコードを取得し、対象の重複・入力値を全件確認してから書き込む。
+      const fresh = await membersRequest();
       const requestedIds = new Set(rows.map((row) => row.values.game_id));
-      for (const member of members) {
-        const rawId = String(member.game_id ?? '');
-        if (rawId !== rawId.trim() && requestedIds.has(rawId.trim())) {
-          throw new Error('既存DBのゲームIDに前後の空白があります。個別編集で確認してください: ' + rawId.trim());
-        }
-      }
       const byId = new Map<string, Member>();
-      for (let offset = 0; offset < rows.length; offset += 50) {
-        const ids = rows.slice(offset, offset + 50).map((row) => row.values.game_id);
-        const { data, error } = await supabase.from('members').select('*').in('game_id', ids);
-        if (error) throw error;
-        for (const member of data || []) {
-          if (byId.has(member.game_id)) throw new Error('DB内のゲームIDが重複しています: ' + member.game_id);
-          byId.set(member.game_id, member);
-        }
+      for (const member of fresh.members as Member[]) {
+        const rawId = String(member.game_id ?? '');
+        if (!requestedIds.has(rawId.trim())) continue;
+        if (rawId !== rawId.trim()) throw new Error('既存DBのゲームIDに前後の空白があります: ' + rawId.trim());
+        if (byId.has(rawId)) throw new Error('DB内のゲームIDが重複しています: ' + rawId);
+        byId.set(rawId, member);
       }
-      const plans = rows.map((row) => makeMemberCsvPlan(row, byId.get(row.values.game_id) || null, allianceOptions, transferOptions));
+      const plans = rows.map((row) => makeMemberCsvPlan(row, byId.get(row.values.game_id) || null, fresh.alliances, fresh.transfers));
+      const rowsById = new Map(rows.map(row => [row.values.game_id, row]));
       const inserts = plans.filter((plan) => !plan.existing);
       const updates = plans.filter((plan) => plan.existing && Object.keys(plan.payload).length > 0);
       const unchanged = plans.length - inserts.length - updates.length;
@@ -925,26 +339,14 @@ export default function MembersPage() {
       const failures: string[] = [];
       for (const plan of [...updates, ...inserts]) {
         try {
-          const nowIso = new Date().toISOString();
-          if (plan.existing) {
-            let query = supabase.from('members').update({ ...plan.payload, updated_at: nowIso })
-              .eq('game_id', plan.gameId);
-            query = plan.existing.discord_id == null ? query.is('discord_id', null) : query.eq('discord_id', plan.existing.discord_id);
-            query = plan.existing.updated_at == null ? query.is('updated_at', null) : query.eq('updated_at', plan.existing.updated_at);
-            const { error } = await query.select('game_id').single();
-            if (error) throw new Error('更新できませんでした。最新のデータを出力して再確認してください: ' + error.message);
-            updated++;
-          } else {
-            // プレビュー後に登録・連携が進んでいた場合は、上書きせず要確認にする。
-            const { data: sameGame, error: gameError } = await supabase.from('members').select('game_id').eq('game_id', plan.gameId).limit(1);
-            if (gameError) throw gameError;
-            const { data: sameDiscord, error: discordError } = await supabase.from('members').select('game_id').eq('discord_id', plan.payload.discord_id).limit(1);
-            if (discordError) throw discordError;
-            if (sameGame?.length || sameDiscord?.length) throw new Error('既に登録されています。最新データで再確認してください');
-            const { error } = await supabase.from('members').insert({ ...plan.payload, updated_at: nowIso }).select('game_id').single();
-            if (error) throw error;
-            inserted++;
-          }
+          const result = await membersRequest({
+            action: 'csv-write', row: rowsById.get(plan.gameId),
+            expected: plan.existing ? { discord_id: plan.existing.discord_id ?? null, updated_at: plan.existing.updated_at ?? null } : null,
+            preview: plan.payload,
+          });
+          if (result.operation === 'inserted') inserted++;
+          else if (result.operation === 'updated') updated++;
+          else throw new Error('予期しない応答です。再読み込みして確認してください');
         } catch (error: any) {
           failures.push(plan.line + '行目 (' + plan.gameId + '): ' + (error?.message || String(error)));
         }
@@ -960,24 +362,7 @@ export default function MembersPage() {
     }
   };
 
-  const handleAddTransferOption = async () => {
-    if (!newTransferLabel.trim()) {
-      alert('移民時期の名称を入力してください');
-      return;
-    }
-    try {
-      const { error } = await supabase
-        .from('transfer_options')
-        .insert([{ label: newTransferLabel.trim() }]);
-
-      if (error) throw error;
-      alert('移民時期の選択項目を追加しました');
-      setNewTransferLabel('');
-      fetchData();
-    } catch (err: any) {
-      alert('追加に失敗しました: ' + err.message);
-    }
-  };
+  const handleAddTransferOption = unavailable;
 
   const HeaderCell = ({ title, fieldKey, className = '' }: { title: string; fieldKey: string; className?: string }) => {
     const isFiltered = (columnFilters[fieldKey] || []).length > 0;
@@ -1054,24 +439,26 @@ export default function MembersPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0f19] text-slate-100 font-sans flex flex-col" onClick={() => setActiveFilterMenu(null)}>
+    <div className="min-h-screen bg-[#0b0f19] text-slate-100 font-sans flex flex-col [&_button:disabled]:opacity-40 [&_button:disabled]:cursor-not-allowed" onClick={() => setActiveFilterMenu(null)}>
       <main className="flex-1 max-w-[1900px] mx-auto p-6 w-full space-y-6">
+        <div className="rounded-lg border border-amber-600/50 bg-[#151c2c] p-3 text-sm text-amber-200">CSV入出力のみ先行復旧。個別編集・削除・Discord連携・移民時期追加は移行中です。新規CSV登録時にProfilesはDBで自動作成されます。</div>
+        {!loaded && <div role="status" className="text-slate-300">{loadError ? 'メンバー情報を取得できませんでした。再読み込みしてください。' : '読み込み中…'}</div>}
         <div className="flex flex-col md:flex-row md:items-center justify-between bg-[#151c2c] border border-slate-800 rounded-xl p-6 shadow-xl gap-4">
           <div>
             <div className="flex items-center gap-3">
               <h1 className="text-2xl font-bold flex items-center gap-2 text-white">📋 メンバーリスト管理</h1>
               {currentUser && (
                 <span className="text-xs px-2.5 py-1 bg-slate-800 border border-slate-700 rounded-lg text-slate-300">
-                  ログイン中: <strong className="text-cyan-400">{currentUser.name || currentUser.game_id}</strong> (Role: {currentUser.web_role})
+                  ログイン中: <strong className="text-cyan-400">{currentUser.name || currentUser.game_id}</strong> (Role: {role})
                 </span>
               )}
             </div>
-            <p className="text-sm text-slate-400 mt-1">メンバーの一覧確認、詳細データの編集、CSV入出力を行います。</p>
+            <p className="text-sm text-slate-400 mt-1">メンバーの一覧確認・CSV入出力（認証移行テスト中・MASTER限定）</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <button
-              onClick={() => setIsDiscordCheckModalOpen(true)}
+              disabled title="認証移行中" onClick={() => setIsDiscordCheckModalOpen(true)}
               className="relative px-3.5 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-medium transition shadow flex items-center gap-2"
             >
               <span>🚨 除名Discord確認</span>
@@ -1083,19 +470,19 @@ export default function MembersPage() {
             </button>
 
             <button
-              onClick={handleDiscordSync}
+              disabled title="認証移行中" onClick={handleDiscordSync}
               className="px-3.5 py-2 bg-purple-700 hover:bg-purple-600 text-white rounded-lg text-xs font-medium transition shadow"
             >
               🤖 Discord連携
             </button>
             <button
-              onClick={handleSyncProfiles}
+              disabled title="認証移行中" onClick={handleSyncProfiles}
               className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-medium transition shadow"
             >
               🔄 Profiles同期
             </button>
             <button
-              onClick={handleExportMembersCSV}
+              disabled={!loaded || csvImportBusy} onClick={handleExportMembersCSV}
               className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-medium transition shadow"
             >
               📥 メンバーCSV出力（表示中のみ）
@@ -1107,12 +494,12 @@ export default function MembersPage() {
                 type="file"
                 accept=".csv"
                 onChange={handleImportMembersCSV}
-                disabled={csvImportBusy}
+                disabled={!loaded || csvImportBusy}
                 className="hidden"
               />
             </label>
             <button
-              onClick={() => {
+              disabled title="認証移行中" onClick={() => {
                 setEditingMember({
                   discord_id: `temp_${Math.random().toString(36).substring(2, 11)}`,
                   name: '',
@@ -1161,7 +548,7 @@ export default function MembersPage() {
             </button>
 
             <button
-              onClick={() => setIsTransferModalOpen(true)}
+              disabled title="認証移行中" onClick={() => setIsTransferModalOpen(true)}
               className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium transition shadow"
             >
               ➕ 移民時期追加
@@ -1296,7 +683,7 @@ export default function MembersPage() {
                     </td>
                     <td className="p-3 text-center">
                       <button
-                        onClick={() => setEditingMember(member)}
+                        disabled title="認証移行中" onClick={() => setEditingMember(member)}
                         className="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded font-medium shadow transition"
                       >
                         編集

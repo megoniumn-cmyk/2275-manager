@@ -16,7 +16,7 @@ export default function HomePage() {
   }, []);
   const t = (ja: string,en: string) => lang === 'en' ? en : ja;
   const setLanguage = (value: string) => { localStorage.setItem('preferred_lang',value); setLang(value); window.dispatchEvent(new Event('preferred_lang_changed')); };
-  return <div className="max-w-6xl w-full mx-auto p-6 space-y-6">
+  return <div className="min-h-screen flex-1 bg-[#0b0f19] text-slate-100"><div className="max-w-6xl w-full mx-auto p-6 space-y-6">
     <div className="flex justify-end gap-2"><button onClick={()=>setLanguage('ja')} className="px-3 py-2 rounded bg-slate-800">日本語</button><button onClick={()=>setLanguage('en')} className="px-3 py-2 rounded bg-slate-800">English</button></div>
     <section className="bg-[#151c2c] border border-slate-800 rounded-2xl p-8 text-center">
       <h1 className="text-3xl font-bold">2480 MANAGER</h1>
@@ -25,12 +25,12 @@ export default function HomePage() {
       {error && <p className="text-rose-300 mt-3">{t('情報の取得に失敗しました。再読み込みしてください。','Unable to load data. Please reload.')}</p>}
     </section>
     <section className="rounded-xl bg-[#151c2c] border border-amber-500/40 p-4 text-sm text-amber-200">
-      {t('認証方式の移行テスト中です。ログイン管理以外の機能はメンテナンス中です。アンケート等の情報は移行完了後に表示します。','Authentication migration testing. Other features, including surveys, are temporarily unavailable.')}
+      {t('認証方式の移行テスト中です。ログイン管理・MASTER向けメンバーCSV以外はメンテナンス中です。','Authentication migration testing. Only login management and MASTER member CSV are available.')}
     </section>
     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
       {pages.filter(p=>p.path !== '/').map(p=><Link key={p.path} href={p.path} className="rounded-xl border border-slate-700 bg-[#151c2c] p-5 hover:border-cyan-500">
-        <h2 className="font-bold">{p.page_name}</h2><p className="mt-2 text-sm text-slate-400">{p.path === '/login-check' ? t('画面を開く','Open') : t('メンテナンス中','Maintenance')}</p>
+        <h2 className="font-bold">{p.page_name}</h2><p className="mt-2 text-sm text-slate-400">{(p.path === '/login-check' || (p.path === '/members' && profile?.roles?.includes('master'))) ? t('画面を開く','Open') : t('メンテナンス中','Maintenance')}</p>
       </Link>)}
     </div>
-  </div>;
+  </div></div>;
 }

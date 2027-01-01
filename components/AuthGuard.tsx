@@ -390,8 +390,8 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
   return (
     <div className="flex flex-col flex-1 w-full min-h-screen">
       <Navigation userRoles={activeRoles} userRole={userRoleForNav} allowedPaths={allowedPaths} />
-      {pathname === '/' || pathname === '/login-check' ? children :
-        <section className="m-6 rounded-xl border border-slate-700 bg-[#151c2c] p-6">
+      {pathname === '/' || pathname === '/login-check' || (pathname === '/members' && activeRoles.includes('master')) ? children :
+        <section className="m-6 rounded-xl border border-slate-700 bg-[#151c2c] text-slate-100 p-6">
           <h1 className="text-lg font-bold">{t('メンテナンス中', 'Under maintenance')}</h1>
           <p className="mt-2 text-sm text-slate-400">{t('認証方式の移行中です。この機能はまだ利用できません。','Authentication migration is in progress. This feature is temporarily unavailable.')}</p>
           <a href="/" className="mt-4 inline-block text-cyan-400">{t('ホームに戻る','Return home')}</a>
