@@ -25,11 +25,11 @@ export default function HomePage() {
       {error && <p className="text-rose-300 mt-3">{t('情報の取得に失敗しました。再読み込みしてください。','Unable to load data. Please reload.')}</p>}
     </section>
     <section className="rounded-xl bg-[#151c2c] border border-amber-500/40 p-4 text-sm text-amber-200">
-      {t('認証方式の移行テスト中です。ログイン管理・MASTER向けメンバーCSV以外はメンテナンス中です。','Authentication migration testing. Only login management and MASTER member CSV are available.')}
+      {t('認証方式の移行テスト中です。ログイン管理・MASTER向けメンバー管理・移民管理以外はメンテナンス中です。','Authentication migration testing. Only login management and MASTER member and transfer management are available.')}
     </section>
     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
       {pages.filter(p=>p.path !== '/').map(p=><Link key={p.path} href={p.path} className="rounded-xl border border-slate-700 bg-[#151c2c] p-5 hover:border-cyan-500">
-        <h2 className="font-bold">{p.page_name}</h2><p className="mt-2 text-sm text-slate-400">{(p.path === '/login-check' || (p.path === '/members' && profile?.roles?.includes('master'))) ? t('画面を開く','Open') : t('メンテナンス中','Maintenance')}</p>
+        <h2 className="font-bold">{p.page_name}</h2><p className="mt-2 text-sm text-slate-400">{(p.path === '/login-check' || (['/members','/transfer'].includes(p.path) && profile?.roles?.includes('master'))) ? t('画面を開く','Open') : t('メンテナンス中','Maintenance')}</p>
       </Link>)}
     </div>
   </div></div>;

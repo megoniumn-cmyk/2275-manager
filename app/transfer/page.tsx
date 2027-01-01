@@ -4,7 +4,16 @@
 import { normalizeSearch } from '@/lib/glx-search';
 
 import { useEffect, useState, memo, useRef } from 'react';
-import { supabase } from '@/lib/supabase';
+async function transferApi(body?: Record<string, unknown>) {
+  try {
+    const response = await fetch('/api/glx-transfer', body ? {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body), cache:'no-store',
+    } : {cache:'no-store'});
+    const result = await response.json();
+    if (!response.ok || result.status !== 'ok') return {error: result.message || '操作に失敗しました。'};
+    return result;
+  } catch { return {error:'通信に失敗しました。再読み込みして確認してください。'}; }
+}
 import html2canvas from 'html2canvas';
 
 interface TransferItem {
@@ -101,13 +110,7 @@ const AllianceListModal = memo(({
     e.preventDefault();
     if (!newAllianceName.trim()) return;
 
-    const maxOrder = allianceItems.reduce((max, item) => (item.display_order > max ? item.display_order : max), 0);
-    const nextOrder = maxOrder + 1;
-
-    const { error } = await supabase.from('alliance_list').insert([{
-      alliance: newAllianceName,
-      display_order: nextOrder
-    }]);
+    const { error } = await transferApi({action:'alliance-add',name:newAllianceName.trim()});
 
     if (error) {
       console.error('Failed to add alliance:', error);
@@ -125,11 +128,9 @@ const AllianceListModal = memo(({
     const currentItem = allianceItems[index];
     const targetItem = allianceItems[targetIndex];
 
-    const { error: err1 } = await supabase.from('alliance_list').update({ display_order: targetItem.display_order }).eq('id', currentItem.id);
-    const { error: err2 } = await supabase.from('alliance_list').update({ display_order: currentItem.display_order }).eq('id', targetItem.id);
-
-    if (err1 || err2) {
-      console.error('Failed to update order');
+    const { error } = await transferApi({action:'alliance-move',id:Number(currentItem.id),other:Number(targetItem.id)});
+    if (error) {
+      alert(error);
     } else {
       onRefresh();
     }
@@ -584,147 +585,78 @@ export default function TransferManagementPage() {
   const [exportTargetSlots, setExportTargetSlots] = useState<string[]>([]);
   const [exportTargetAlliancesAfter, setExportTargetAlliancesAfter] = useState<string[]>([]);
 
-  useEffect(() => {
-    fetchData();
-    fetchTransferOptions();
-    fetchAllianceList();
-  }, []);
-
+  const [dataError, setDataError] = useState('');
+  const [ready, setReady] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [resultMessage, setResultMessage] = useState('');
+  const inProgress = useRef(false);
+  const withMutation = async (fn) => {
+    if (inProgress.current || !ready) return;
+    inProgress.current = true; setWorking(true);
+    try { await fn(); }
+    finally { inProgress.current = false; setWorking(false); }
+  };
   const fetchData = async () => {
-    const { data, error } = await supabase.from('transfer_management').select('*').order('created_at', { ascending: false });
-    if (error) console.error('Error fetching data:', error);
-    else setItems(data || []);
+    const result = await transferApi();
+    if (result.error) { setDataError(result.error); setReady(false); return; }
+    setDataError('');
+    setItems(result.items || []);
+    setTransferOptions(sortTransferOptions(result.transfers || []));
+    setAllianceListRecords(result.alliances || []);
+    setAllianceListOptions((result.alliances || []).map(row => row.alliance).filter(Boolean));
+    setReady(true);
   };
+  const fetchAllianceList = fetchData;
+  useEffect(() => { void fetchData(); }, []);
 
-  const fetchTransferOptions = async () => {
-    const { data, error } = await supabase.from('transfer_options').select('label');
-    if (error) {
-      console.error('Error fetching options:', error);
-    } else {
-      const sorted = sortTransferOptions(data || []);
-      setTransferOptions(sorted);
-    }
+  const handleUpdateField = (id: string, field: keyof TransferItem, value: any) => withMutation(async () => {
+    if (field !== 'is_checked') return;
+    const result = await transferApi({action:'check',id,checked:value});
+    if (result.error) { alert(result.error); return; }
+    setItems(prev => prev.map(i => i.id===id ? {...i,is_checked:value} : i));
+    setIsBulkDeleteConfirming(false);
+  });
+
+  const deleteItems = async (ids: string[]) => {
+    const result = await transferApi({action:'delete',ids});
+    if(result.error) { alert(result.error); return false; }
+    setItems(prev => prev.filter(i => !result.ids.includes(i.id)));
+    if(result.ids.length !== ids.length) alert('一部の項目は既に削除されています。');
+    return true;
   };
+  const handleDeleteItem = (id: string) => withMutation(async () => {
+    if(await deleteItems([id])) {setIsModalOpen(false); setEditingItem(initialFormState);}
+  });
+  const handleDeleteCheckedItems = () => withMutation(async () => {
+    const ids = items.filter(i=>i.is_checked && i.id).map(i=>i.id!);
+    if(!ids.length) return;
+    if(!isBulkDeleteConfirming){setIsBulkDeleteConfirming(true);return;}
+    await deleteItems(ids);
+    setIsBulkDeleteConfirming(false);
+  });
 
-  const fetchAllianceList = async () => {
-    const { data, error } = await supabase.from('alliance_list').select('*').order('display_order', { ascending: true });
-    if (error) console.error('Error fetching alliance list:', error);
-    else {
-      setAllianceListRecords(data || []);
-      setAllianceListOptions((data || []).map(row => row.alliance).filter(Boolean));
-    }
-  };
-
-  const handleUpdateField = async (id: string, field: keyof TransferItem, value: any) => {
-    const { error } = await supabase
-      .from('transfer_management')
-      .update({ [field]: value === '' ? null : value })
-      .eq('id', id);
-
-    if (error) {
-      console.error('Update failed:', error);
-    } else {
-      setItems(items.map(item => item.id === id ? { ...item, [field]: value } : item));
-    }
-  };
-
-  const handleDeleteItem = async (id: string) => {
-    const { error } = await supabase
-      .from('transfer_management')
-      .delete()
-      .eq('id', id);
-
-    if (error) {
-      console.error('Delete failed:', error);
-      alert('削除に失敗しました。');
-    } else {
-      setItems(items.filter(i => i.id !== id));
+  const handleSubmitModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    void withMutation(async () => {
+      const original=editingItem.id?items.find(i=>i.id===editingItem.id):null;
+      if(editingItem.id&&!original){alert('対象が見つかりません。再読み込みしてください。');return;}
+      const values: Record<string,unknown> = {};
+      for(const key of Object.keys(initialFormState)) {
+        if(key==='is_checked') continue;
+        const val=editingItem[key] == null || editingItem[key]===''?null:String(editingItem[key]);
+        const before=original?.[key] == null || original?.[key]===''?null:String(original[key]);
+        if(original?val!==before:val!==null) values[key]=val;
+      }
+      if(!Object.keys(values).length){
+        if(original){setIsModalOpen(false);return;}
+        alert('少なくとも1つの項目を入力してください。');return;
+      }
+      const result=await transferApi({action:'save',id:editingItem.id??null,values});
+      if(result.error){alert(result.error);return;}
+      setItems(prev=>original?prev.map(i=>i.id===result.item.id?result.item:i):[result.item,...prev]);
       setIsModalOpen(false);
       setEditingItem(initialFormState);
-    }
-  };
-
-  const handleDeleteCheckedItems = async () => {
-    const checkedItems = items.filter(i => i.is_checked && i.id);
-    if (checkedItems.length === 0) return;
-
-    if (!isBulkDeleteConfirming) {
-      setIsBulkDeleteConfirming(true);
-      return;
-    }
-
-    const ids = checkedItems.map(i => i.id!);
-    const { error } = await supabase
-      .from('transfer_management')
-      .delete()
-      .in('id', ids);
-
-    if (error) {
-      console.error('Bulk delete failed:', error);
-      alert('一括削除に失敗しました。');
-    } else {
-      setItems(items.filter(i => !i.is_checked));
-    }
-    setIsBulkDeleteConfirming(false);
-  };
-
-  const handleSubmitModal = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    const hasValues = Object.entries(editingItem).some(([key, val]) => {
-      if (key === 'id' || key === 'is_checked') return false;
-      return val !== '' && val !== null && val !== undefined;
     });
-
-    if (!hasValues) {
-      alert('少なくとも1つの項目を入力してください。');
-      return;
-    }
-
-    const payload = {
-      ...editingItem,
-      status: editingItem.status === '' ? null : editingItem.status,
-      shield_soldier: editingItem.shield_soldier === '' ? null : editingItem.shield_soldier,
-      spear_soldier: editingItem.spear_soldier === '' ? null : editingItem.spear_soldier,
-      bow_soldier: editingItem.bow_soldier === '' ? null : editingItem.bow_soldier,
-      power_after: editingItem.power_after === '' ? null : editingItem.power_after,
-      power_before: editingItem.power_before === '' ? null : editingItem.power_before,
-      transfer_period: editingItem.transfer_period === '' ? null : editingItem.transfer_period,
-      invitation_slot: editingItem.invitation_slot === '' ? null : editingItem.invitation_slot,
-      alliance_after: editingItem.alliance_after === '' ? null : editingItem.alliance_after,
-      remarks: editingItem.remarks === '' ? null : editingItem.remarks,
-    };
-
-    if (editingItem.id) {
-      const { error } = await supabase
-        .from('transfer_management')
-        .update(payload)
-        .eq('id', editingItem.id);
-
-      if (error) {
-        console.error('Update failed:', error);
-        alert('更新に失敗しました。');
-        return;
-      }
-
-      setItems(items.map(i => i.id === editingItem.id ? { ...i, ...editingItem } : i));
-    } else {
-      const { data, error } = await supabase
-        .from('transfer_management')
-        .insert([payload])
-        .select();
-
-      if (error) {
-        console.error('Insert failed:', error);
-        alert('登録に失敗しました。');
-        return;
-      }
-
-      if (data) setItems([...data, ...items]);
-    }
-
-    setIsModalOpen(false);
-    setEditingItem(initialFormState);
   };
 
   const handleOpenCreateModal = () => {
@@ -744,105 +676,24 @@ export default function TransferManagementPage() {
     setIsModalOpen(true);
   };
 
-  const handleRegisterToMembers = async () => {
-    const checkedItems = items.filter(i => i.is_checked);
-    if (checkedItems.length === 0) {
-      alert('メンバーが選択されていません。');
-      return;
+  const handleRegisterToMembers = () => withMutation(async () => {
+    const selected=items.filter(i=>i.is_checked && i.id);
+    if(!selected.length){alert('メンバーが選択されていません。');return;}
+    const eligible=selected.filter(i=>i.status==='移民完了');
+    const results=selected.filter(i=>i.status!=='移民完了').map(i=>({id:i.id,result:'error',message:'移民完了後に正式登録してください。'}));
+    let incomplete='';
+    for(let i=0;i<eligible.length;i+=20){
+      const result=await transferApi({action:'register',ids:eligible.slice(i,i+20).map(x=>x.id)});
+      if(result.error){incomplete='\n途中で通信または登録エラーが発生しました。未確認分についてメンバー管理で最新状態を確認してください。';break;}
+      results.push(...result.results);
     }
-
-    let successCount = 0;
-    const now = new Date().toISOString();
-
-    for (const item of checkedItems) {
-      if (!item.game_id) continue;
-
-      const { data: existingMembers, error: memberFetchErr } = await supabase
-        .from('members')
-        .select('*')
-        .eq('game_id', item.game_id);
-
-      if (!memberFetchErr) {
-        const targetServerName = item.server_name ? String(item.server_name) : '';
-
-        if (existingMembers && existingMembers.length > 0) {
-          const existingMember = existingMembers[0];
-          let updatedState = existingMember.state || '';
-
-          if (targetServerName) {
-            const statesArray = updatedState ? updatedState.split(',').map((s: string) => s.trim()) : [];
-            if (!statesArray.includes(targetServerName)) {
-              statesArray.push(targetServerName);
-              updatedState = statesArray.join(',');
-            }
-          }
-
-          const newValues: Record<string, any> = {
-            name: item.game_account_name || null,
-            fc_level: item.fc || null,
-            shield_soldier: item.shield_soldier || null,
-            spear_soldier: item.spear_soldier || null,
-            bow_soldier: item.bow_soldier || null,
-            current_power: item.power_after || null,
-            power_before_migration: item.power_before || null,
-            transfer: item.transfer_period || null,
-            alliance: item.alliance_after || null,
-            note: item.remarks || null,
-            status: 'active',
-            state: targetServerName || updatedState || null,
-          };
-
-          const updatePayload: Record<string, any> = {};
-          for (const key of Object.keys(newValues)) {
-            if (existingMember[key] !== newValues[key]) {
-              updatePayload[key] = newValues[key];
-            }
-          }
-
-          if (Object.keys(updatePayload).length > 0) {
-            updatePayload.updated_at = now;
-
-            const { error: updateErr } = await supabase
-              .from('members')
-              .update(updatePayload)
-              .eq('id', existingMember.id);
-
-            if (!updateErr) {
-              successCount++;
-            }
-          } else {
-            successCount++;
-          }
-        } else {
-          const discordId = `no_discord${item.game_id}`;
-          const memberPayload = {
-            name: item.game_account_name || null,
-            game_id: item.game_id,
-            fc_level: item.fc || null,
-            shield_soldier: item.shield_soldier || null,
-            spear_soldier: item.spear_soldier || null,
-            bow_soldier: item.bow_soldier || null,
-            current_power: item.power_after || null,
-            power_before_migration: item.power_before || null,
-            transfer: item.transfer_period || null,
-            alliance: item.alliance_after || null,
-            note: item.remarks || null,
-            status: 'active',
-            discord_id: discordId,
-            state: targetServerName || null,
-            updated_at: now,
-          };
-
-          const { error: insertErr } = await supabase.from('members').insert([memberPayload]);
-          if (!insertErr) {
-            successCount++;
-          }
-        }
-      }
-    }
-
-    alert(`${successCount}件のメンバー情報をmembersテーブルに反映（新規登録/変更差分上書き）しました。`);
-  };
+    const count=(key)=>results.filter(r=>r.result===key).length;
+    const errors=results.filter(r=>r.result==='error').map(r=>{
+      const item=selected.find(i=>i.id===r.id);
+      return (item?.game_account_name||item?.game_id||'対象不明')+'：'+r.message;
+    });
+    setResultMessage('メンバー登録結果：新規 '+count('inserted')+'件 / 更新 '+count('updated')+'件 / 変更なし '+count('unchanged')+'件 / 要確認 '+errors.length+'件'+(errors.length?'\n'+errors.join('\n'):'')+incomplete);
+  });
 
   const handleExecuteExport = async (period: string, statuses: string[], invitationSlots: string[], alliancesAfter: string[]) => {
     setExportTargetPeriod(period);
@@ -1004,6 +855,7 @@ export default function TransferManagementPage() {
     return labels.join(' / ');
   };
 
+  if (!ready) return <div className="p-6 text-slate-200">{dataError || '読み込み中…'} {dataError && <button onClick={fetchData} className="ml-3 text-cyan-400">再読み込み</button>}</div>;
   return (
     <div className="min-h-screen bg-[#0b0f19] text-slate-100 p-6 flex flex-col relative" onClick={() => setActiveFilterColumn(null)}>
       <div className="bg-[#151c2c] border border-slate-800 rounded-xl p-6 shadow-xl mb-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -1022,7 +874,7 @@ export default function TransferManagementPage() {
                 <span className="text-xs text-rose-300 font-medium">本当に削除してもいいですか？</span>
               )}
               <button
-                onClick={handleDeleteCheckedItems}
+                disabled={working} onClick={handleDeleteCheckedItems}
                 className="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition shadow-lg shadow-rose-950 flex items-center gap-1 shrink-0"
               >
                 <span>🗑️</span> {isBulkDeleteConfirming ? 'はい、削除する' : '選択した項目を削除'}
@@ -1038,10 +890,10 @@ export default function TransferManagementPage() {
             </div>
           )}
           <button
-            onClick={handleRegisterToMembers}
+            disabled={working} onClick={handleRegisterToMembers}
             className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-emerald-900/40 flex items-center gap-1.5 shrink-0"
           >
-            <span>👥</span> 選択したメンバーを登録
+            <span>👥</span> 選択した移民完了者を正式登録
           </button>
           <button
             onClick={() => setIsExportModalOpen(true)}
@@ -1056,7 +908,7 @@ export default function TransferManagementPage() {
             <span>⚙️</span> 同盟リスト
           </button>
           <button
-            onClick={handleOpenCreateModal}
+            disabled={working} onClick={handleOpenCreateModal}
             className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-cyan-900/40 flex items-center gap-1.5 shrink-0"
           >
             <span>＋</span> 新規登録
@@ -1064,6 +916,7 @@ export default function TransferManagementPage() {
         </div>
       </div>
 
+      {resultMessage && <div role="status" className="mb-4 rounded-lg border border-cyan-700 p-3 whitespace-pre-line text-sm text-cyan-200">{resultMessage}<button onClick={()=>setResultMessage('')} className="float-right">×</button></div>}
       <div className="flex flex-col sm:flex-row gap-4 mb-4 items-start sm:items-center justify-between">
         <div className="max-w-md w-full">
           <input
@@ -1330,7 +1183,7 @@ export default function TransferManagementPage() {
                         <input
                           type="checkbox"
                           checked={item.is_checked}
-                          onChange={(e) => handleUpdateField(item.id!, 'is_checked', e.target.checked)}
+                          disabled={working} onChange={(e) => handleUpdateField(item.id!, 'is_checked', e.target.checked)}
                           className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-cyan-500 focus:ring-0 cursor-pointer"
                         />
                       </div>

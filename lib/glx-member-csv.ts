@@ -209,6 +209,8 @@ export function makeMemberCsvPlan(
     const blank = raw.trim() === '' || (key !== 'name' && key !== 'note' && ['-', '未設定', '未設定/空欄', 'nan'].includes(raw));
     let value: string | number | boolean | null = blank ? null : raw;
     if (key === 'name' && blank) fail('ゲームアカウント名は空欄にできません');
+    // 出力された既存の空欄マーカーをそのまま取り込んでも変更しない。
+    if (existing && blank && raw !== '' && key !== 'leader' && same(existing[key], raw)) continue;
     if (key === 'leader') {
       if (blank || ['false', 'f', '0', 'no', 'n', '×', '✕'].includes(raw.toLowerCase())) value = false;
       else if (['true', 't', '1', 'yes', 'y', '○', '〇'].includes(raw.toLowerCase())) value = true;
