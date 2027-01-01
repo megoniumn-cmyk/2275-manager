@@ -19,6 +19,7 @@ async function membersRequest(body?: Record<string, unknown>) {
 export default function MembersPage() {
   const { user: currentUser, role } = useAuth();
   const [loadError, setLoadError] = useState(false);
+  const [operationNotice, setOperationNotice] = useState<{message: string; warning?: boolean} | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   const [members, setMembers] = useState<Member[]>([]);
@@ -43,6 +44,7 @@ export default function MembersPage() {
 
   const [editingMember, setEditingMember] = useState<Member | null>(null);
   const [editOriginal, setEditOriginal] = useState<Member | null>(null);
+  const editDirty = !!editingMember && !!editOriginal && JSON.stringify(editingMember) !== JSON.stringify(editOriginal);
   const [mainSearch, setMainSearch] = useState('');
   const [editBusy, setEditBusy] = useState(false);
   const editBusyRef = useRef(false);
@@ -302,7 +304,7 @@ export default function MembersPage() {
   const handleDiscordChecks = async (targets: Member[]) => {
     if (!loaded || lifecycleBusyRef.current || editBusyRef.current || csvImportBusyRef.current) return;
     if (!targets.length) return alert('対象メンバーを選択してください。');
-    if (!window.confirm(targets.length + '件をDiscord対応済みとして記録しますか？ 実際のDiscord操作は行いません。')) return;
+    setOperationNotice(null);
     lifecycleBusyRef.current = true;
     setLifecycleBusy(true);
     let completed = 0;
@@ -311,7 +313,7 @@ export default function MembersPage() {
         await lifecycleRequest(m, 'discord-checked');
         completed++;
       }
-      alert(completed + '件のDiscord確認を完了しました。');
+      setOperationNotice({message: completed + '件のDiscord確認を完了しました。'});
     } catch (error) {
       alert('確認完了: ' + completed + '件 / ' + targets.length + '件。\n' +
         (error instanceof Error ? error.message : String(error)) + '\n最新データで確認してください。');
@@ -329,18 +331,22 @@ export default function MembersPage() {
   const handleLifecycle = async (operation: 'leave'|'restore'|'delete') => {
     if (!editOriginal || !loaded || editBusyRef.current || csvImportBusyRef.current || lifecycleBusyRef.current) return;
     const m = editOriginal;
-    const message = operation === 'leave'
-      ? '除名しますか？ Webログインを停止し、既存のログインセッションを無効化します。'
-      : operation === 'restore'
-      ? '在籍中に復帰しますか？ Webアクセス制限を自動解除します。'
-      : '完全削除しますか？ メンバー、ログイン情報と配布用パスワードが削除され、元に戻せません。';
-    if (!window.confirm(message + '\n' + m.name + ' / ' + m.game_id + '\n編集中の未保存項目は保存されません。')) return;
-    if (operation === 'delete' && window.prompt('完全削除するゲームIDを入力してください。') !== m.game_id) return;
+    if (operation !== 'delete' && editDirty) {
+      alert('他の編集項目を保存してからステータスを変更してください。');
+      return;
+    }
+    if (operation === 'delete' && !window.confirm(
+      '「' + m.name + '」（ゲームID: ' + m.game_id + '）を完全削除しますか？\n' +
+      'メンバー情報とログイン情報が削除され、元に戻せません。' +
+      (/^\d{17,20}$/.test(m.discord_id || '') ? '\nDiscordのサーバー参加・ロールは変更されません。必要な対応は別途行ってください。' : '') +
+      (editDirty ? '\n編集中の未保存項目は保存されません。' : '')
+    )) return;
+    setOperationNotice(null);
     editBusyRef.current = true;
     setEditBusy(true);
     try {
       await lifecycleRequest(m, operation);
-      alert(operation === 'leave' ? '除名しました。' : operation === 'restore' ? '復帰しました。' : '削除しました。');
+      setOperationNotice({message: operation === 'leave' ? '除名しました。' : operation === 'restore' ? '復帰しました。' : '削除しました。'});
     } catch (error) {
       alert((error instanceof Error ? error.message : String(error)) + '\n最新データを確認してください。');
     } finally {
@@ -365,10 +371,8 @@ export default function MembersPage() {
       }
       if (row.values.main_game_id === row.values.game_id) throw new Error('自身をメインアカウントには指定できません。');
       const plan = makeMemberCsvPlan(row, editOriginal, allianceOptions, transferOptions);
-      if (!Object.keys(plan.payload).length) { alert('変更はありません。'); return; }
-      if (!window.confirm((editOriginal ? 'メンバー情報を更新しますか？' : '新規メンバーを登録しますか？') +
-        '\n' + editingMember.name + ' / ' + row.values.game_id +
-        (plan.clears ? '\n空欄に戻す項目: ' + plan.clearFields.join(', ') : ''))) return;
+      if (!Object.keys(plan.payload).length) { setEditingMember(null); setEditOriginal(null); setMainSearch(''); setOperationNotice({message:'変更はありません。'}); return; }
+      setOperationNotice(null);
       sent = true;
       const result = await membersRequest({
         action: 'csv-write', row,
@@ -376,7 +380,7 @@ export default function MembersPage() {
         preview: plan.payload,
       });
       if (result.operation !== (editOriginal ? 'updated' : 'inserted')) throw new Error('予期しない応答です。');
-      alert(editOriginal ? '更新しました。' : '登録しました。ログイン情報はログイン管理から確認できます。');
+      setOperationNotice({message: editOriginal ? '更新しました。' : '登録しました。ログイン情報はログイン管理から確認できます。'});
       setEditingMember(null);
       setEditOriginal(null);
       setMainSearch('');
@@ -421,6 +425,7 @@ export default function MembersPage() {
     if (!file || csvImportBusyRef.current || editBusyRef.current || editingMember) return;
     csvImportBusyRef.current = true;
     setCsvImportBusy(true);
+    setOperationNotice(null);
     try {
       const rows = parseMemberCsv(await file.text());
       // DBの最新レコードを取得し、対象の重複・入力値を全件確認してから書き込む。
@@ -441,21 +446,9 @@ export default function MembersPage() {
       const unchanged = plans.length - inserts.length - updates.length;
       const clears = updates.reduce((sum, plan) => sum + plan.clears, 0);
       if (!inserts.length && !updates.length) {
-        alert('変更対象はありません。\nDiscord ID・参加状況・ステータスなどの参照専用列は変更されません。');
+        setOperationNotice({message:'CSV取り込み：変更対象なし。Discord ID・参加状況・ステータスなどの参照専用列は変更されません。'});
         return;
       }
-      const newNames = inserts.slice(0, 8).map((plan) => plan.gameId + ' ' + plan.payload.name).join('\n');
-      const clearDetails = updates.filter((plan) => plan.clears > 0).slice(0, 5).map((plan) =>
-        plan.gameId + ': ' + plan.clearFields.join(', ')
-      ).join('\n');
-      if (!window.confirm(
-        'CSV取り込みを実行しますか？\n\n新規登録: ' + inserts.length + '件\n更新: ' + updates.length +
-        '件\n変更なし: ' + unchanged + '件\n空欄による既存値の消去: ' + clears + '項目\n削除: 0件\n\n' +
-        'Discord連携・参加状況・ステータス・Web権限は変更しません。列がない項目は維持します。' +
-        (newNames ? '\n\n新規登録対象（最大8件）:\n' + newNames : '') +
-        (clearDetails ? '\n\n消去対象の例（最大5件）:\n' + clearDetails : '')
-      )) return;
-
       let inserted = 0, updated = 0;
       const failures: string[] = [];
       for (const plan of [...updates, ...inserts]) {
@@ -472,8 +465,12 @@ export default function MembersPage() {
           failures.push(plan.line + '行目 (' + plan.gameId + '): ' + (error?.message || String(error)));
         }
       }
-      alert('CSV取り込み結果\n新規登録: ' + inserted + '件\n更新: ' + updated + '件\n変更なし: ' + unchanged +
-        '件\n要確認: ' + failures.length + '件' + (failures.length ? '\n\n' + failures.join('\n') : ''));
+      setOperationNotice({
+        message: 'CSV取り込み結果：新規登録 ' + inserted + '件 / 更新 ' + updated + '件 / 変更なし ' + unchanged +
+          '件 / 要確認 ' + failures.length + '件' + (clears ? ' / 空欄による消去予定 ' + clears + '項目' : '') +
+          (failures.length ? '\n' + failures.join('\n') : ''),
+        warning: failures.length > 0,
+      });
       await fetchData();
     } catch (error: any) {
       alert('取り込み処理を中止しました。入力値・DBの状態を確認してください。\n' + (error?.message || String(error)));
@@ -563,7 +560,11 @@ export default function MembersPage() {
     <div className="min-h-screen bg-[#0b0f19] text-slate-100 font-sans flex flex-col [&_button:disabled]:opacity-40 [&_button:disabled]:cursor-not-allowed" onClick={() => setActiveFilterMenu(null)}>
       <main className="flex-1 max-w-[1900px] mx-auto p-6 w-full space-y-6">
         <div className="rounded-lg border border-amber-600/50 bg-[#151c2c] p-3 text-sm text-amber-200">CSV入出力・新規登録・個別編集・除名・復帰・削除・除名Discord確認を復旧しました。既存ID変更・Discord連携・移民時期追加は移行中です。新規登録時にProfilesはDBで自動作成されます。</div>
-        {!loaded && <div role="status" className="text-slate-300">{loadError ? 'メンバー情報を取得できませんでした。再読み込みしてください。' : '読み込み中…'}</div>}
+        {operationNotice && <div role="status" className={`flex items-start justify-between gap-3 rounded-lg border p-3 text-sm whitespace-pre-wrap break-all ${operationNotice.warning ? 'border-amber-700 text-amber-200' : 'border-emerald-800 text-emerald-200'}`}>
+          <span>{operationNotice.message}</span>
+          <button type="button" aria-label="結果を閉じる" onClick={() => setOperationNotice(null)} className="shrink-0 px-2">×</button>
+        </div>}
+        {!loaded && <div role="status"  className="text-slate-300">{loadError ? 'メンバー情報を取得できませんでした。再読み込みしてください。' : '読み込み中…'}</div>}
         <div className="flex flex-col md:flex-row md:items-center justify-between bg-[#151c2c] border border-slate-800 rounded-xl p-6 shadow-xl gap-4">
           <div>
             <div className="flex items-center gap-3">
@@ -608,7 +609,7 @@ export default function MembersPage() {
             >
               📥 メンバーCSV出力（表示中のみ）
             </button>
-            <label className="px-3.5 py-2 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg text-xs font-medium transition shadow cursor-pointer">
+            <label title="ファイル選択後に取り込みます。CSVにある列の空欄は既存値を消去します。" className="px-3.5 py-2 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg text-xs font-medium transition shadow cursor-pointer">
               {csvImportBusy ? 'CSV取り込み中…' : '📤 メンバーCSV取込'}
               <input
                 ref={memberFileInputRef}
@@ -1013,14 +1014,14 @@ export default function MembersPage() {
                     <div className="flex flex-wrap gap-2 items-center">
                       <span className="text-sm text-slate-200">{editingMember.status === 'left' ? '除名 (left)' : '在籍中 (active)'}</span>
                       {editOriginal && canLifecycle(editOriginal) && (
-                        <button type="button" disabled={editBusy}
+                        <button type="button" disabled={editBusy || editDirty}
                           onClick={() => void handleLifecycle(editOriginal.status === 'left' ? 'restore' : 'leave')}
                           className="px-3 py-2 border border-slate-600 rounded-lg text-xs text-white bg-slate-800">
                           {editOriginal.status === 'left' ? '在籍中に復帰' : '除名する'}
                         </button>
                       )}
                     </div>
-                    <p className="text-xs text-slate-400 mt-1">除名・復帰は他の編集項目とは別に確定します。</p>
+                    <p className="text-xs text-slate-400 mt-1">{editDirty ? '他の編集項目を保存してからステータスを変更してください。' : '除名でWebアクセス停止、復帰で自動許可します。'}</p>
                   </div>
 
                   {/* === その他の項目 === */}
@@ -1345,7 +1346,7 @@ export default function MembersPage() {
                   <div>
                     <button
                       type="button"
-                      disabled={!editOriginal || editOriginal.status !== 'left' || !canLifecycle(editOriginal) || editBusy} title="除名済みメンバーのみ完全削除できます" onClick={handleDeleteMember}
+                      disabled={!editOriginal || !canLifecycle(editOriginal) || editBusy} title="メンバーを完全削除" onClick={handleDeleteMember}
                       className="px-4 py-2 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-medium transition shadow"
                     >
                       🗑️ 削除する

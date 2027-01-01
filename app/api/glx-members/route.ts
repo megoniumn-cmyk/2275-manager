@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 const MEMBER_COLUMNS = [...MEMBER_CSV_HEADERS, 'is_hidden'].join(',');
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const denied = () => json({ status: 'error', message: 'アクセス権限がありません。' }, 403);
-const conflict = () => json({ status: 'error', message: '確認後にデータが変更された可能性があります。最新データで再確認してください。' }, 409);
+const conflict = () => json({ status: 'error', message: '操作中にデータが変更された可能性があります。最新データで再確認してください。' }, 409);
 const failure = () => json({ status: 'error', message: 'データベース操作に失敗しました。再読み込みして確認してください。' }, 500);
 async function authorized(req: NextRequest) {
   const p = await session(req);
