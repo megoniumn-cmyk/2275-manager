@@ -336,7 +336,15 @@ export default function Transfer2480Page() {
   const countInvited = baseItemsForStats.filter(i => i.is_invited).length;
   const countCompleted = baseItemsForStats.filter(i => i.is_transfer_completed).length;
 
-  // 画像エクスポート用の絞り込み
+  // 画像エクスポート専用：選択した招待枠の優先順（特枠→普通→自由）
+  const exportSlotRank = (item: Transfer2480Item): number => {
+    if (exportTargetSlots.includes('特枠') && item.is_special_slot) return 0;
+    if (exportTargetSlots.includes('普通') && item.is_regular_slot) return 1;
+    if (exportTargetSlots.includes('自由') && item.is_free_slot) return 2;
+    return 3;
+  };
+
+  // 画像エクスポート用の絞り込み・招待枠順・枠内総力降順
   const exportFilteredItems = exportTargetPeriod
     ? items.filter(i => {
         const matchesPeriod = i.transfer_period === exportTargetPeriod;
@@ -347,7 +355,10 @@ export default function Transfer2480Page() {
           return false;
         });
         return matchesPeriod && matchesSlot;
-      })
+      }).sort((a, b) =>
+        exportSlotRank(a) - exportSlotRank(b) ||
+        parsePowerToNumber(b.current_power) - parsePowerToNumber(a.current_power)
+      )
     : [];
 
   const hasCheckedItems = items.some(i => i.is_checked);
