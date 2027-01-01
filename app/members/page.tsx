@@ -5,7 +5,7 @@ import { normalizeSearch } from '@/lib/glx-search';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@/components/AuthContext';
-import { type Member, type SortKey, parseBoolean, formatSoldierDisplay, MEMBER_CSV_HEADERS, memberCsvCell, parseMemberCsv, makeMemberCsvPlan } from '@/lib/glx-member-csv';
+import { type Member, type SortKey, parseBoolean, formatSoldierDisplay, MEMBER_CSV_HEADERS, memberCsvCell, parseMemberCsv, makeMemberCsvPlan, makeMemberFormRow, EXCLUDE_DISCORD_IDS } from '@/lib/glx-member-csv';
 
 async function membersRequest(body?: Record<string, unknown>) {
   const res = await fetch('/api/glx-members', body ? {
@@ -40,6 +40,24 @@ export default function MembersPage() {
   const [activeFilterMenu, setActiveFilterMenu] = useState<string | null>(null);
 
   const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [editOriginal, setEditOriginal] = useState<Member | null>(null);
+  const [mainSearch, setMainSearch] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+  const editBusyRef = useRef(false);
+  const closeEditor = () => {
+    if (editBusyRef.current) return;
+    setEditingMember(null);
+    setEditOriginal(null);
+    setMainSearch('');
+  };
+  const mainCandidates = useMemo(() => {
+    const q = normalizeSearch(mainSearch);
+    if (!q) return [];
+    return members.filter(m => /^\d{1,20}$/.test(String(m.game_id ?? ''))
+      && !m.is_hidden && m.game_id !== editingMember?.game_id
+      && (normalizeSearch(m.name).includes(q) || normalizeSearch(m.game_id).includes(q)))
+      .slice(0, 20);
+  }, [members, mainSearch, editingMember?.game_id]);
   const memberFileInputRef = useRef<HTMLInputElement>(null);
   const csvImportBusyRef = useRef(false);
   const [csvImportBusy, setCsvImportBusy] = useState(false);
@@ -275,7 +293,49 @@ export default function MembersPage() {
   const unavailable = () => alert('この機能は認証移行中です。');
   const handleMarkDiscordChecked = (_id: string) => unavailable();
   const handleBatchMarkDiscordChecked = unavailable;
-  const handleSaveMember = (e: React.FormEvent) => { e.preventDefault(); unavailable(); };
+  const handleSaveMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMember || editBusyRef.current || csvImportBusyRef.current || !loaded) return;
+    editBusyRef.current = true;
+    setEditBusy(true);
+    let sent = false;
+    try {
+      const row = makeMemberFormRow(editingMember, editOriginal);
+      if (!editOriginal && members.some(m => String(m.game_id ?? '').trim() === row.values.game_id)) {
+        throw new Error('このゲームIDはすでに登録されています。');
+      }
+      if (row.values.main_game_id === row.values.game_id) throw new Error('自身をメインアカウントには指定できません。');
+      const plan = makeMemberCsvPlan(row, editOriginal, allianceOptions, transferOptions);
+      if (!Object.keys(plan.payload).length) { alert('変更はありません。'); return; }
+      if (!window.confirm((editOriginal ? 'メンバー情報を更新しますか？' : '新規メンバーを登録しますか？') +
+        '\n' + editingMember.name + ' / ' + row.values.game_id +
+        (plan.clears ? '\n空欄に戻す項目: ' + plan.clearFields.join(', ') : ''))) return;
+      sent = true;
+      const result = await membersRequest({
+        action: 'csv-write', row,
+        expected: editOriginal ? { discord_id: editOriginal.discord_id ?? null, updated_at: editOriginal.updated_at ?? null } : null,
+        preview: plan.payload,
+      });
+      if (result.operation !== (editOriginal ? 'updated' : 'inserted')) throw new Error('予期しない応答です。');
+      alert(editOriginal ? '更新しました。' : '登録しました。ログイン情報はログイン管理から確認できます。');
+      setEditingMember(null);
+      setEditOriginal(null);
+      setMainSearch('');
+      await fetchData();
+    } catch (error) {
+      alert((error instanceof Error ? error.message : String(error)) +
+        (sent ? '\n再操作する前に最新の登録状況を確認してください。' : ''));
+      if (sent) {
+        setEditingMember(null);
+        setEditOriginal(null);
+        setMainSearch('');
+        await fetchData();
+      }
+    } finally {
+      editBusyRef.current = false;
+      setEditBusy(false);
+    }
+  };
   const handleDeleteMember = unavailable;
   const handleDiscordSync = unavailable;
   const handleSyncProfiles = unavailable;
@@ -299,7 +359,7 @@ export default function MembersPage() {
   const handleImportMembersCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || csvImportBusyRef.current) return;
+    if (!file || csvImportBusyRef.current || editBusyRef.current || editingMember) return;
     csvImportBusyRef.current = true;
     setCsvImportBusy(true);
     try {
@@ -443,7 +503,7 @@ export default function MembersPage() {
   return (
     <div className="min-h-screen bg-[#0b0f19] text-slate-100 font-sans flex flex-col [&_button:disabled]:opacity-40 [&_button:disabled]:cursor-not-allowed" onClick={() => setActiveFilterMenu(null)}>
       <main className="flex-1 max-w-[1900px] mx-auto p-6 w-full space-y-6">
-        <div className="rounded-lg border border-amber-600/50 bg-[#151c2c] p-3 text-sm text-amber-200">CSV入出力のみ先行復旧。個別編集・削除・Discord連携・移民時期追加は移行中です。新規CSV登録時にProfilesはDBで自動作成されます。</div>
+        <div className="rounded-lg border border-amber-600/50 bg-[#151c2c] p-3 text-sm text-amber-200">CSV入出力・新規登録・個別編集を復旧しました。既存ID変更・除名・削除・Discord連携・移民時期追加は移行中です。新規登録時にProfilesはDBで自動作成されます。</div>
         {!loaded && <div role="status" className="text-slate-300">{loadError ? 'メンバー情報を取得できませんでした。再読み込みしてください。' : '読み込み中…'}</div>}
         <div className="flex flex-col md:flex-row md:items-center justify-between bg-[#151c2c] border border-slate-800 rounded-xl p-6 shadow-xl gap-4">
           <div>
@@ -455,7 +515,7 @@ export default function MembersPage() {
                 </span>
               )}
             </div>
-            <p className="text-sm text-slate-400 mt-1">メンバーの一覧確認・CSV入出力（認証移行テスト中・MASTER限定）</p>
+            <p className="text-sm text-slate-400 mt-1">メンバー管理・CSV入出力（認証移行テスト中・MASTER限定）</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -484,7 +544,7 @@ export default function MembersPage() {
               🔄 Profiles同期
             </button>
             <button
-              disabled={!loaded || csvImportBusy} onClick={handleExportMembersCSV}
+              disabled={!loaded || csvImportBusy || editBusy || !!editingMember} onClick={handleExportMembersCSV}
               className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-medium transition shadow"
             >
               📥 メンバーCSV出力（表示中のみ）
@@ -496,14 +556,16 @@ export default function MembersPage() {
                 type="file"
                 accept=".csv"
                 onChange={handleImportMembersCSV}
-                disabled={!loaded || csvImportBusy}
+                disabled={!loaded || csvImportBusy || editBusy || !!editingMember}
                 className="hidden"
               />
             </label>
             <button
-              disabled title="認証移行中" onClick={() => {
+              disabled={!loaded || csvImportBusy || editBusy || !!editingMember} onClick={() => {
+                setEditOriginal(null);
+                setMainSearch('');
                 setEditingMember({
-                  discord_id: `temp_${Math.random().toString(36).substring(2, 11)}`,
+                  discord_id: '', 
                   name: '',
                   rank_role: '',
                   alliance: '',
@@ -685,7 +747,8 @@ export default function MembersPage() {
                     </td>
                     <td className="p-3 text-center">
                       <button
-                        disabled title="認証移行中" onClick={() => setEditingMember(member)}
+                        disabled={!loaded || csvImportBusy || editBusy || !!editingMember || EXCLUDE_DISCORD_IDS.includes(member.discord_id) || !/^\d{1,20}$/.test(member.game_id || '')}
+                        onClick={() => { setEditOriginal({ ...member }); setMainSearch(''); setEditingMember({ ...member }); }}
                         className="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded font-medium shadow transition"
                       >
                         編集
@@ -798,11 +861,11 @@ export default function MembersPage() {
             <div className="bg-[#151c2c] border border-slate-700 rounded-2xl w-full max-w-4xl p-6 md:p-8 shadow-2xl my-8 space-y-6 max-h-[90vh] overflow-y-auto">
               <div className="flex justify-between items-center border-b border-slate-800 pb-4">
                 <h2 className="text-xl font-bold text-white">
-                  {editingMember.discord_id?.startsWith('temp_') ? 'メンバー新規登録' : 'メンバー情報編集'}
+                  {editOriginal ? 'メンバー情報編集' : 'メンバー新規登録'}
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setEditingMember(null)}
+                  disabled={editBusy} onClick={closeEditor}
                   className="text-slate-400 hover:text-white text-lg font-bold px-2 py-1"
                 >
                   ✕
@@ -810,6 +873,7 @@ export default function MembersPage() {
               </div>
 
               <form onSubmit={handleSaveMember} className="space-y-6">
+                <fieldset disabled={editBusy} className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {/* === 1行目: ゲームアカウント名、ゲームID、メインアカウント === */}
                   <div>
@@ -824,9 +888,9 @@ export default function MembersPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">ゲームID</label>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">ゲームID *</label>
                     <input
-                      type="text"
+                      type="text" inputMode="numeric" required pattern="[0-9]{1,20}" readOnly={!!editOriginal}
                       value={editingMember.game_id || ''}
                       onChange={(e) => setEditingMember({ ...editingMember, game_id: e.target.value })}
                       className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
@@ -834,35 +898,23 @@ export default function MembersPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">メインアカウント (選択・検索)</label>
-                    <input
-                      type="text"
-                      list="members-search-list"
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">メインアカウント（ゲームID）</label>
+                    <input type="text" inputMode="numeric"
                       value={editingMember.main_game_id || ''}
                       onChange={(e) => setEditingMember({ ...editingMember, main_game_id: e.target.value })}
-                      placeholder="名前かgame_idで検索・入力"
-                      className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
-                    />
-                    <datalist id="members-search-list">
-                      {Array.from(
-                        new Map(
-                          members.map((m) => [
-                            m.game_id || m.discord_id,
-                            m
-                          ])
-                        ).values()
-                      ).map((m) => {
-                        const displayValue = m.game_id || m.name;
-                        if (!displayValue) return null;
-                        const label = m.name && m.game_id ? `${m.name} (ID: ${m.game_id})` : m.name || m.game_id;
-                        return (
-                          <option key={m.discord_id || m.game_id} value={displayValue}>
-                            {label}
-                          </option>
-                        );
-                      })}
-                    </datalist>
-                    <p className="text-[10px] text-slate-400 mt-1">※ 既存メンバーの名前やゲームIDを入力・選択できます</p>
+                      placeholder="IDを入力、または下から検索"
+                      className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white" />
+                    {editingMember.main_game_id && <p className="text-xs text-cyan-300 mt-1">{getMainAccountName(editingMember.main_game_id)}</p>}
+                    <input type="search" value={mainSearch} onChange={e => setMainSearch(e.target.value)}
+                      aria-label="メインアカウントの検索" placeholder="名前・IDで候補を検索"
+                      className="w-full mt-2 bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white" />
+                    {normalizeSearch(mainSearch) && <div className="max-h-36 overflow-y-auto mt-1 rounded border border-slate-700">
+                      {mainCandidates.length ? mainCandidates.map(m => (
+                        <button type="button" key={m.game_id}
+                          onClick={() => { setEditingMember({...editingMember, main_game_id: m.game_id}); setMainSearch(''); }}
+                          className="block w-full text-left text-xs text-slate-100 hover:bg-slate-700 p-2">{m.name} ({m.game_id})</button>
+                      )) : <p className="p-2 text-xs text-slate-400">候補がありません</p>}
+                    </div>}
                   </div>
 
                   {/* === 2行目: 同盟名、Role、ステータス === */}
@@ -899,7 +951,7 @@ export default function MembersPage() {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">ステータス</label>
-                    <select
+                    <select disabled title="除名・復帰は移行中"
                       value={editingMember.status || 'active'}
                       onChange={(e) => {
                         const newStatus = e.target.value;
@@ -1140,9 +1192,8 @@ export default function MembersPage() {
                     <label className="block text-xs font-semibold text-slate-300 mb-1">Discord ID</label>
                     <input
                       type="text"
-                      value={editingMember.discord_id || ''}
-                      onChange={(e) => setEditingMember({ ...editingMember, discord_id: e.target.value })}
-                      placeholder="例: 916300992612540467"
+                      value={editOriginal ? editingMember.discord_id || '' : '未連携（自動設定）'}
+                      readOnly title="Discord連携は移行中"
                       className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500 font-mono"
                     />
                   </div>
@@ -1214,6 +1265,7 @@ export default function MembersPage() {
                   <label className="flex items-center gap-2 cursor-pointer bg-[#0b0f19] p-3 rounded-lg border border-slate-800">
                     <input
                       type="checkbox"
+                      disabled title="Discord連携は移行中"
                       checked={parseBoolean(editingMember.is_in_2275)}
                       onChange={(e) => setEditingMember({ ...editingMember, is_in_2275: e.target.checked })}
                       className="rounded bg-slate-900 border-slate-700 text-cyan-600 focus:ring-0"
@@ -1237,7 +1289,7 @@ export default function MembersPage() {
                   <div>
                     <button
                       type="button"
-                      onClick={handleDeleteMember}
+                      disabled title="削除は移行中" onClick={handleDeleteMember}
                       className="px-4 py-2 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-medium transition shadow"
                     >
                       🗑️ 削除する
@@ -1247,7 +1299,7 @@ export default function MembersPage() {
                   <div className="flex gap-3">
                     <button
                       type="button"
-                      onClick={() => setEditingMember(null)}
+                      disabled={editBusy} onClick={closeEditor}
                       className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-medium transition"
                     >
                       キャンセル
@@ -1256,10 +1308,11 @@ export default function MembersPage() {
                       type="submit"
                       className="px-6 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-medium transition shadow"
                     >
-                      保存する
+                      {editBusy ? '保存中…' : '保存する'}
                     </button>
                   </div>
                 </div>
+                </fieldset>
               </form>
             </div>
           </div>

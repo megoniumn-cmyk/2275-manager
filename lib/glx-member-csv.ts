@@ -257,3 +257,23 @@ export function makeMemberCsvPlan(
   return { line, gameId, existing, payload, clears: clearFields.length, clearFields };
 }
 
+
+/** Build one validated write request from the individual editor. Do not send
+ * unchanged fields, identity/access fields, or blank optional insert fields.
+ * Use the same escaped-cell convention as the CSV import.
+ */
+export function makeMemberFormRow(draft: Member, original: Member | null) {
+  const gameId = String(draft.game_id ?? '').trim();
+  if (!/^\d{1,20}$/.test(gameId)) throw new Error('ゲームIDは1〜20桁の数字で入力してください');
+  if (original && gameId !== original.game_id) throw new Error('既存のゲームIDは変更できません');
+  const fields = ['game_id'];
+  const cells = [memberCsvCell(gameId)];
+  for (const field of MEMBER_CSV_EDITABLE) {
+    const value = field === 'leader' ? String(parseBoolean(draft[field])) : String(draft[field] ?? '');
+    const before = field === 'leader' ? String(parseBoolean(original?.[field])) : String(original?.[field] ?? '');
+    if (original ? value === before : value === '' && field !== 'name') continue;
+    fields.push(field);
+    cells.push(memberCsvCell(value));
+  }
+  return parseMemberCsv(fields.join(',') + '\n' + cells.join(','))[0];
+}
