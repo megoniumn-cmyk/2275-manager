@@ -56,6 +56,18 @@ export async function POST(req: NextRequest) {
     if (raw.length > 65536) return json({status:'error',message:'1行のデータが大きすぎます。'},400);
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json({status:'error',message:'入力形式が不正です。'},400); }
+    // Only MASTER + /members access, checked above. This action writes the option list only.
+    if (object(body) && body.action === 'add-transfer-option') {
+      const label = typeof body.label === 'string' ? body.label.trim() : '';
+      if (Object.keys(body).length !== 2 || !label || label.length > 100 ||
+          /[\u0000-\u001f\u007f]/.test(label) || ['-', '未設定', '未設定/空欄', 'nan'].includes(label)) {
+        return json({status:'error',message:'移民時期の名称を1〜100文字で入力してください。空欄用の名称は使用できません。'},400);
+      }
+      const { data, error } = await db().from('transfer_options').insert({label}).select('label').single();
+      if (error?.code === '23505') return json({status:'error',message:'この移民時期は既に登録されています。'},409);
+      if (error || !data || data.label !== label) return failure();
+      return json({status:'ok',label});
+    }
     if (object(body) && body.action === 'lifecycle') {
       const { game_id, discord_id, updated_at, expected_status, operation } = body;
       if (typeof game_id !== 'string' || !/^\d{1,20}$/.test(game_id) ||

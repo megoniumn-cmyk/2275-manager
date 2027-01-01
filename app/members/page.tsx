@@ -31,6 +31,9 @@ export default function MembersPage() {
   const [checkedRows, setCheckedRows] = useState<Record<string, boolean>>({});
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [newTransferLabel, setNewTransferLabel] = useState('');
+  const [transferOptionError, setTransferOptionError] = useState('');
+  const [transferOptionBusy, setTransferOptionBusy] = useState(false);
+  const transferOptionBusyRef = useRef(false);
 
   const [isDiscordCheckModalOpen, setIsDiscordCheckModalOpen] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
@@ -414,7 +417,6 @@ export default function MembersPage() {
   };
   const handleDeleteMember = () => void handleLifecycle('delete');
   const handleDiscordSync = unavailable;
-  const handleSyncProfiles = unavailable;
 
   const handleExportMembersCSV = () => {
     if (processedMembers.length === 0) return alert('出力するデータがありません');
@@ -493,7 +495,27 @@ export default function MembersPage() {
     }
   };
 
-  const handleAddTransferOption = unavailable;
+  const handleAddTransferOption = async () => {
+    if (!loaded || transferOptionBusyRef.current || editBusyRef.current || lifecycleBusyRef.current || csvImportBusyRef.current) return;
+    const label = newTransferLabel.trim();
+    if (!label) { setTransferOptionError('移民時期の名称を入力してください。'); return; }
+    setTransferOptionError('');
+    transferOptionBusyRef.current = true;
+    setTransferOptionBusy(true);
+    try {
+      const result = await membersRequest({action: 'add-transfer-option', label});
+      if (result.label !== label) throw new Error('追加結果を確認できませんでした。再読み込みして確認してください。');
+      setTransferOptions(prev => prev.includes(label) ? prev : [...prev, label]);
+      setNewTransferLabel('');
+      setIsTransferModalOpen(false);
+      setOperationNotice({message: '移民時期を追加しました：' + label});
+    } catch (error) {
+      setTransferOptionError(error instanceof Error ? error.message : '追加に失敗しました。');
+    } finally {
+      transferOptionBusyRef.current = false;
+      setTransferOptionBusy(false);
+    }
+  };
 
   const HeaderCell = ({ title, fieldKey, className = '' }: { title: string; fieldKey: string; className?: string }) => {
     const isFiltered = (columnFilters[fieldKey] || []).length > 0;
@@ -572,7 +594,7 @@ export default function MembersPage() {
   return (
     <div className="min-h-screen bg-[#0b0f19] text-slate-100 font-sans flex flex-col [&_button:disabled]:opacity-40 [&_button:disabled]:cursor-not-allowed" onClick={() => setActiveFilterMenu(null)}>
       <main className="flex-1 max-w-[1900px] mx-auto p-6 w-full space-y-6">
-        <div className="rounded-lg border border-amber-600/50 bg-[#151c2c] p-3 text-sm text-amber-200">CSV入出力・新規登録・個別編集・除名・復帰・削除・除名Discord確認を復旧しました。既存ID変更・Discord連携・移民時期追加は移行中です。新規登録時にProfilesはDBで自動作成されます。</div>
+        <div className="rounded-lg border border-amber-600/50 bg-[#151c2c] p-3 text-sm text-amber-200">Discord連携は移行中です。メンバーの追加・変更・削除はDBでProfilesに自動同期されます。</div>
         {operationNotice && <div role="status" className={`flex items-start justify-between gap-3 rounded-lg border p-3 text-sm whitespace-pre-wrap break-all ${operationNotice.warning ? 'border-amber-700 text-amber-200' : 'border-emerald-800 text-emerald-200'}`}>
           <span>{operationNotice.message}</span>
           <button type="button" aria-label="結果を閉じる" onClick={() => setOperationNotice(null)} className="shrink-0 px-2">×</button>
@@ -609,12 +631,6 @@ export default function MembersPage() {
               className="px-3.5 py-2 bg-purple-700 hover:bg-purple-600 text-white rounded-lg text-xs font-medium transition shadow"
             >
               🤖 Discord連携
-            </button>
-            <button
-              disabled title="認証移行中" onClick={handleSyncProfiles}
-              className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-medium transition shadow"
-            >
-              🔄 Profiles同期
             </button>
             <button
               disabled={!loaded || csvImportBusy || editBusy || !!editingMember} onClick={handleExportMembersCSV}
@@ -685,7 +701,7 @@ export default function MembersPage() {
             </button>
 
             <button
-              disabled title="認証移行中" onClick={() => setIsTransferModalOpen(true)}
+              disabled={!loaded || csvImportBusy || editBusy || lifecycleBusy || !!editingMember || transferOptionBusy} onClick={() => { setTransferOptionError(''); setIsTransferModalOpen(true); }}
               className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium transition shadow"
             >
               ➕ 移民時期追加
@@ -1397,7 +1413,7 @@ export default function MembersPage() {
               <div className="flex justify-between items-center border-b border-slate-800 pb-3">
                 <h3 className="text-lg font-bold text-white">移民時期の選択肢を追加</h3>
                 <button
-                  onClick={() => setIsTransferModalOpen(false)}
+                  disabled={transferOptionBusy} onClick={() => { if (!transferOptionBusyRef.current) setIsTransferModalOpen(false); }}
                   className="text-slate-400 hover:text-white font-bold"
                 >
                   ✕
@@ -1410,7 +1426,9 @@ export default function MembersPage() {
                     type="text"
                     placeholder="[30]26/08/16"
                     value={newTransferLabel}
-                    onChange={(e) => setNewTransferLabel(e.target.value)}
+                    maxLength={100}
+                    disabled={transferOptionBusy}
+                    onChange={(e) => { setNewTransferLabel(e.target.value); setTransferOptionError(''); }}
                     className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
                   />
                 </div>
@@ -1431,18 +1449,19 @@ export default function MembersPage() {
                 </div>
               </div>
 
+              {transferOptionError && <p role="alert" className="text-xs text-rose-300">{transferOptionError}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <button
-                  onClick={() => setIsTransferModalOpen(false)}
+                  disabled={transferOptionBusy} onClick={() => { if (!transferOptionBusyRef.current) setIsTransferModalOpen(false); }}
                   className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs"
                 >
                   キャンセル
                 </button>
                 <button
-                  onClick={handleAddTransferOption}
+                  disabled={transferOptionBusy || !newTransferLabel.trim()} onClick={handleAddTransferOption}
                   className="px-4 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded text-xs font-medium"
                 >
-                  追加する
+                  {transferOptionBusy ? '追加中…' : '追加する'}
                 </button>
               </div>
             </div>
