@@ -1,5 +1,7 @@
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 
@@ -475,12 +477,12 @@ export default function FortApplicationPage() {
 
   // 検索候補の絞り込み（name または id 部分一致）
   const getFilteredMembers = (query: string): MemberRow[] => {
-    const q = (query || '').trim().toLowerCase();
+    const q = normalizeSearch((query || '').trim());
     if (!q) return members.slice(0, 15);
     return members
       .filter((m) => {
-        const nameMatch = (m.name || '').toLowerCase().includes(q);
-        const idMatch = getMemberKeyId(m).toLowerCase().includes(q);
+        const nameMatch = normalizeSearch(m.name || '').includes(q);
+        const idMatch = normalizeSearch(getMemberKeyId(m)).includes(q);
         return nameMatch || idMatch;
       })
       .slice(0, 15);

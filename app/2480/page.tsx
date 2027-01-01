@@ -1,6 +1,8 @@
 // @ts-nocheck
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import { useEffect, useState, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import html2canvas from 'html2canvas';
@@ -341,10 +343,10 @@ export default function Transfer2480Page() {
   // 共通のフィルタリングロジック（集計およびテーブルに適用）
   const getFilteredItemsForCore = () => {
     return items.filter(item => {
-      const keyword = searchKeyword.toLowerCase();
-      const name = String(item.game_account_name || '').toLowerCase();
-      const gameId = String(item.game_id || '').toLowerCase();
-      const server = String(item.server_name || '').toLowerCase();
+      const keyword = normalizeSearch(searchKeyword);
+      const name = normalizeSearch(String(item.game_account_name || ''));
+      const gameId = normalizeSearch(String(item.game_id || ''));
+      const server = normalizeSearch(String(item.server_name || ''));
       
       const matchesKeyword = name.includes(keyword) || gameId.includes(keyword) || server.includes(keyword);
       const matchesPeriod = selectedPeriodFilter === 'ALL' || item.transfer_period === selectedPeriodFilter;

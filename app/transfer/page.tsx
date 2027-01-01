@@ -1,6 +1,8 @@
 // @ts-nocheck
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import { useEffect, useState, memo, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import html2canvas from 'html2canvas';
@@ -873,10 +875,10 @@ export default function TransferManagementPage() {
   };
 
   const filteredItems = items.filter(item => {
-    const keyword = searchKeyword.toLowerCase();
-    const name = String(item.game_account_name || '').toLowerCase();
-    const gameId = String(item.game_id || '').toLowerCase();
-    const alliance = String(item.alliance_name || '').toLowerCase();
+    const keyword = normalizeSearch(searchKeyword);
+    const name = normalizeSearch(String(item.game_account_name || ''));
+    const gameId = normalizeSearch(String(item.game_id || ''));
+    const alliance = normalizeSearch(String(item.alliance_name || ''));
     
     const matchesKeyword = name.includes(keyword) || gameId.includes(keyword) || alliance.includes(keyword);
     const matchesPeriod = selectedPeriodFilter === 'ALL' || item.transfer_period === selectedPeriodFilter;
@@ -897,10 +899,10 @@ export default function TransferManagementPage() {
   // ステータス別人数集計（ステータス以外のすべての検索・絞り込み条件を反映）
   const statusCountsForPeriod = STATUS_OPTIONS.reduce((acc, status) => {
     acc[status] = items.filter(item => {
-      const keyword = searchKeyword.toLowerCase();
-      const name = String(item.game_account_name || '').toLowerCase();
-      const gameId = String(item.game_id || '').toLowerCase();
-      const alliance = String(item.alliance_name || '').toLowerCase();
+      const keyword = normalizeSearch(searchKeyword);
+      const name = normalizeSearch(String(item.game_account_name || ''));
+      const gameId = normalizeSearch(String(item.game_id || ''));
+      const alliance = normalizeSearch(String(item.alliance_name || ''));
       
       const matchesKeyword = name.includes(keyword) || gameId.includes(keyword) || alliance.includes(keyword);
       const matchesPeriod = selectedPeriodFilter === 'ALL' || item.transfer_period === selectedPeriodFilter;

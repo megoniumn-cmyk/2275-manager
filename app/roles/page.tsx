@@ -1,6 +1,8 @@
 // app/roles/page.tsx
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import { useState, useEffect } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
@@ -123,9 +125,9 @@ export default function RolesPage() {
 
   const searchModalResults = allProfiles.filter((p) => {
     if (!searchModalQuery.trim()) return false;
-    const query = searchModalQuery.toLowerCase();
-    const nameMatch = p.name?.toLowerCase().includes(query) || false;
-    const gameIdMatch = p.game_id?.toLowerCase().includes(query) || false;
+    const query = normalizeSearch(searchModalQuery);
+    const nameMatch = normalizeSearch(p.name).includes(query) || false;
+    const gameIdMatch = normalizeSearch(p.game_id).includes(query) || false;
     return nameMatch || gameIdMatch;
   });
 

@@ -1,6 +1,8 @@
 // @ts-nocheck
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 
@@ -149,11 +151,11 @@ export default function GenMemberManagementPage() {
     let result = members.filter(m => {
       // グローバル検索
       if (globalSearch) {
-        const query = globalSearch.toLowerCase();
+        const query = normalizeSearch(globalSearch);
         const matchGlobal = 
-          String(m.name || '').toLowerCase().includes(query) ||
-          String(m.game_id || '').toLowerCase().includes(query) ||
-          String(m.rank_role || '').toLowerCase().includes(query);
+          normalizeSearch(String(m.name || '')).includes(query) ||
+          normalizeSearch(String(m.game_id || '')).includes(query) ||
+          normalizeSearch(String(m.rank_role || '')).includes(query);
         if (!matchGlobal) return false;
       }
 

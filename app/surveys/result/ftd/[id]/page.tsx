@@ -1,5 +1,7 @@
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import { useEffect, useState, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useParams } from 'next/navigation';
@@ -276,9 +278,9 @@ export default function FtdResultPage() {
         matchType = String(item.response_data?.participation_type) === typeFilter;
       }
 
-      const keyword = (keywordFilter || '').toLowerCase();
-      const nameStr = (item.name || '').toLowerCase();
-      const idStr = (item.game_id || '').toLowerCase();
+      const keyword = normalizeSearch(keywordFilter || '');
+      const nameStr = normalizeSearch(item.name || '');
+      const idStr = normalizeSearch(item.game_id || '');
 
       const matchSearch =
         !keyword ||
@@ -322,9 +324,9 @@ export default function FtdResultPage() {
         matchStatus = !isAnswered;
       }
 
-      const keyword = (manualSearchKeyword || '').toLowerCase();
-      const nameStr = (item.name || '').toLowerCase();
-      const idStr = (item.game_id || '').toLowerCase();
+      const keyword = normalizeSearch(manualSearchKeyword || '');
+      const nameStr = normalizeSearch(item.name || '');
+      const idStr = normalizeSearch(item.game_id || '');
 
       const matchSearch =
         !keyword ||

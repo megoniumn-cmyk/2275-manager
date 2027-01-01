@@ -1,5 +1,7 @@
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
@@ -378,9 +380,9 @@ export default function FrostDragonView({ eventId, surveyData }: { eventId: stri
     const filtered = rows.filter((r) => {
       if (selectedAllianceFilter !== 'ALL' && r.alliance !== selectedAllianceFilter) return false;
       if (searchName.trim() !== '') {
-        const query = searchName.trim().toLowerCase();
-        const nameMatch = r.name.toLowerCase().includes(query);
-        const idMatch = String(r.game_id).toLowerCase().includes(query);
+        const query = normalizeSearch(searchName.trim());
+        const nameMatch = normalizeSearch(r.name).includes(query);
+        const idMatch = normalizeSearch(String(r.game_id)).includes(query);
         if (!nameMatch && !idMatch) return false;
       }
       return true;

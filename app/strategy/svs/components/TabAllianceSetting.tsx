@@ -1,5 +1,7 @@
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
@@ -447,9 +449,9 @@ export default function TabAllianceSetting({ selectedDate }: TabAllianceSettingP
       if (activeLeaders.some((al) => al.game_id === m.game_id)) return false;
       if (!searchQuery) return true;
       return (
-        m.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        m.game_id?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        m.alliance?.toLowerCase().includes(searchQuery.toLowerCase())
+        normalizeSearch(m.name).includes(normalizeSearch(searchQuery)) ||
+        normalizeSearch(m.game_id).includes(normalizeSearch(searchQuery)) ||
+        normalizeSearch(m.alliance).includes(normalizeSearch(searchQuery))
       );
     });
   }, [members, activeLeaders, searchQuery]);

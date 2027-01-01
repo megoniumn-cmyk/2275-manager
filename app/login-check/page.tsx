@@ -1,5 +1,7 @@
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import { useState, useEffect, useMemo } from 'react';
 import { authGet, authPost } from '@/lib/glx-auth-client';
 
@@ -84,9 +86,9 @@ export default function LoginCheckPage() {
   const filteredProfiles = useMemo(() => {
     return profiles.filter(p => {
       const matchesSearch = 
-        (p.name && p.name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (p.game_id && p.game_id.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (p.alliance && p.alliance.toLowerCase().includes(searchQuery.toLowerCase()));
+        (p.name && normalizeSearch(p.name).includes(normalizeSearch(searchQuery))) ||
+        (p.game_id && normalizeSearch(p.game_id).includes(normalizeSearch(searchQuery))) ||
+        (p.alliance && normalizeSearch(p.alliance).includes(normalizeSearch(searchQuery)));
       
       const matchesAlliance = selectedAlliance === '' || p.alliance === selectedAlliance;
 

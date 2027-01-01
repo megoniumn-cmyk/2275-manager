@@ -1,6 +1,8 @@
 // @ts-nocheck
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
@@ -227,13 +229,13 @@ export default function EventsPage() {
   }, [members]);
 
   const statusCheckResults = useMemo(() => {
-    const query = statusCheckSearchQuery.trim().toLowerCase();
+    const query = normalizeSearch(statusCheckSearchQuery.trim());
     if (!query) return { matchedMembers: [], stats: {} };
 
     let matchedMembers = members.filter(
       (m) =>
-        formatGameId(m.game_id).toLowerCase().includes(query) ||
-        (m.name || '').toLowerCase().includes(query)
+        normalizeSearch(formatGameId(m.game_id)).includes(query) ||
+        normalizeSearch(m.name || '').includes(query)
     );
 
     // 特定の1名に絞り込まれている場合
@@ -502,8 +504,8 @@ export default function EventsPage() {
   const filteredMemberListForPopup = useMemo(() => {
     const targetMembers = members.filter((m) => (viewMode === 'active' ? m.status !== 'left' : m.status === 'left'));
     if (!nameSearchText.trim()) return targetMembers;
-    const query = nameSearchText.toLowerCase();
-    return targetMembers.filter((m) => (m.name || '').toLowerCase().includes(query));
+    const query = normalizeSearch(nameSearchText);
+    return targetMembers.filter((m) => normalizeSearch(m.name || '').includes(query));
   }, [members, nameSearchText, viewMode]);
 
   const filteredAndSortedMembers = useMemo(() => {
@@ -518,11 +520,11 @@ export default function EventsPage() {
       if (rowCheckFilter === 'unchecked' && isChecked) return false;
 
       if (globalSearch.trim() !== '') {
-        const query = globalSearch.toLowerCase();
+        const query = normalizeSearch(globalSearch);
         if (
-          !(member.name || '').toLowerCase().includes(query) &&
-          !gIdStr.toLowerCase().includes(query) &&
-          !(member.alliance || '').toLowerCase().includes(query)
+          !normalizeSearch(member.name || '').includes(query) &&
+          !normalizeSearch(gIdStr).includes(query) &&
+          !normalizeSearch(member.alliance || '').includes(query)
         ) {
           return false;
         }

@@ -1,5 +1,7 @@
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import { useEffect, useState, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useParams } from 'next/navigation';
@@ -273,9 +275,9 @@ export default function HeroSkillResultPage() {
       if (statusFilter === 'answered') matchStatus = item.isAnswered;
       if (statusFilter === 'unvoted') matchStatus = !item.isAnswered;
 
-      const keyword = (searchKeyword || '').toLowerCase();
-      const itemName = String(item.name ?? '').toLowerCase();
-      const itemGameId = String(item.game_id ?? '').toLowerCase();
+      const keyword = normalizeSearch(searchKeyword || '');
+      const itemName = normalizeSearch(String(item.name ?? ''));
+      const itemGameId = normalizeSearch(String(item.game_id ?? ''));
       const matchSearch = !keyword || itemName.includes(keyword) || itemGameId.includes(keyword);
 
       return matchAlliance && matchDiscord && matchStatus && matchSearch;
@@ -285,9 +287,9 @@ export default function HeroSkillResultPage() {
   const filterList = <T extends { name?: string | null; game_id?: string | null; alliance?: string | null }>(list: T[]) => {
     return list.filter((item) => {
       const matchAlliance = selectedAlliance === 'ALL' || item.alliance === selectedAlliance;
-      const keyword = (searchKeyword || '').toLowerCase();
-      const itemName = String(item.name ?? '').toLowerCase();
-      const itemGameId = String(item.game_id ?? '').toLowerCase();
+      const keyword = normalizeSearch(searchKeyword || '');
+      const itemName = normalizeSearch(String(item.name ?? ''));
+      const itemGameId = normalizeSearch(String(item.game_id ?? ''));
       const matchSearch = !keyword || itemName.includes(keyword) || itemGameId.includes(keyword);
       return matchAlliance && matchSearch;
     });

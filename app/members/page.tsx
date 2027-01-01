@@ -1,6 +1,8 @@
 // app/members/page.tsx
 'use client';
 
+import { normalizeSearch } from '@/lib/glx-search';
+
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@/components/AuthContext';
 import { type Member, type SortKey, parseBoolean, formatSoldierDisplay, MEMBER_CSV_HEADERS, memberCsvCell, parseMemberCsv, makeMemberCsvPlan } from '@/lib/glx-member-csv';
@@ -177,12 +179,12 @@ export default function MembersPage() {
       })
       .filter(
         (m) =>
-          m.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          m.rank_role?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          m.game_id?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          m.main_game_id?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          getMainAccountName(m.main_game_id).toLowerCase().includes(searchTerm.toLowerCase()) ||
-          m.alliance?.toLowerCase().includes(searchTerm.toLowerCase())
+          normalizeSearch(m.name).includes(normalizeSearch(searchTerm)) ||
+          normalizeSearch(m.rank_role).includes(normalizeSearch(searchTerm)) ||
+          normalizeSearch(m.game_id).includes(normalizeSearch(searchTerm)) ||
+          normalizeSearch(m.main_game_id).includes(normalizeSearch(searchTerm)) ||
+          normalizeSearch(getMainAccountName(m.main_game_id)).includes(normalizeSearch(searchTerm)) ||
+          normalizeSearch(m.alliance).includes(normalizeSearch(searchTerm))
       );
 
     Object.keys(columnFilters).forEach((key) => {
