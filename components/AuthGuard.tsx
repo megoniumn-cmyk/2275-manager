@@ -4,7 +4,7 @@
 
 import { useState, useEffect, ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
+import { authGet, authPost, logout } from '@/lib/glx-auth-client';
 import Navigation from '@/components/Navigation';
 
 export default function AuthGuard({ children }: { children: ReactNode }) {
@@ -14,6 +14,7 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
   const [hasPermission, setHasPermission] = useState(false);
   const [activeRoles, setActiveRoles] = useState<string[]>(['member']);
   const [userRoleForNav, setUserRoleForNav] = useState('member');
+  const [allowedPaths, setAllowedPaths] = useState<string[]>([]);
 
   // 言語切替用のステート
   const [lang, setLang] = useState<'ja' | 'en'>('ja');
@@ -55,135 +56,49 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
     return lang === 'en' ? enText : jaText;
   };
 
-  const checkAuth = async (currentPath: string) => {
-    try {
-      if (currentPath === '/login' || currentPath.startsWith('/login/')) {
-        window.location.replace('/');
-        return;
-      }
-
-      const savedGameId = localStorage.getItem('logged_in_game_id');
-      const { data: { session } } = await supabase.auth.getSession();
-      const supabaseUser = session?.user || null;
-
-      if (!savedGameId && !supabaseUser) {
-        setIsLoggedIn(false);
-        setHasPermission(false);
-        setLoading(false);
-        return;
-      }
-
-      setIsLoggedIn(true);
-      let profileData = null;
-
-      if (savedGameId) {
-        const { data } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('game_id', savedGameId)
-          .single();
-        profileData = data;
-      } else if (supabaseUser) {
-        const providerId = supabaseUser.user_metadata?.sub || supabaseUser.identities?.[0]?.id;
-        if (providerId) {
-          const { data } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('discord_id', String(providerId))
-            .single();
-          profileData = data;
-        }
-        if (!profileData) {
-          const { data } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', supabaseUser.id)
-            .single();
-          profileData = data;
-        }
-      }
-
-      if (profileData && profileData.status === 'left') {
-        localStorage.removeItem('logged_in_game_id');
-        supabase.auth.signOut();
-        setIsLoggedIn(false);
-        setHasPermission(false);
-        setLoading(false);
-        return;
-      }
-
-      if (profileData && profileData.game_id && !savedGameId) {
-        localStorage.setItem('logged_in_game_id', profileData.game_id);
-      }
-
-      if (profileData && profileData.id) {
-        await supabase
-          .from('profiles')
-          .update({ last_login_at: new Date().toISOString() })
-          .eq('id', profileData.id);
-      }
-
-      const currentActiveRoles: string[] = ['member'];
-
-      if (profileData) {
-        if (profileData.is_master) currentActiveRoles.push('master');
-        if (profileData.is_admin) currentActiveRoles.push('admin');
-        if (profileData.is_strategy) currentActiveRoles.push('strategy');
-        if (profileData.is_transfer) currentActiveRoles.push('transfer');
-        if (profileData.is_member_manager) currentActiveRoles.push('member_manager');
-        if (profileData.is_reserve_master) currentActiveRoles.push('reserve_master');
-        if (profileData.is_r4) currentActiveRoles.push('r4');
-        if (profileData.is_gen_manage) currentActiveRoles.push('gen_manage');
-        if (profileData.is_priority_reserve) currentActiveRoles.push('priority_reserve');
-      }
-
-      setActiveRoles(currentActiveRoles);
-
-      let determinedRole = 'member';
-      if (currentActiveRoles.includes('master')) determinedRole = 'master';
-      else if (currentActiveRoles.includes('admin')) determinedRole = 'admin';
-      else if (currentActiveRoles.includes('strategy')) determinedRole = 'strategy';
-      else if (currentActiveRoles.includes('transfer')) determinedRole = 'transfer';
-      else if (currentActiveRoles.includes('member_manager')) determinedRole = 'member_manager';
-      else if (currentActiveRoles.includes('reserve_master')) determinedRole = 'reserve_master';
-      else if (currentActiveRoles.includes('r4')) determinedRole = 'r4';
-      else if (currentActiveRoles.includes('gen_manage')) determinedRole = 'gen_manage';
-      else if (currentActiveRoles.includes('priority_reserve')) determinedRole = 'priority_reserve';
-
-      setUserRoleForNav(determinedRole);
-
-      if (currentActiveRoles.includes('master')) {
-        setHasPermission(true);
-        setLoading(false);
-        return;
-      }
-
-      const { data: rolePerms } = await supabase
-        .from('role_permissions')
-        .select('path')
-        .in('web_role', currentActiveRoles);
-
-      const allowedPaths = rolePerms?.map((p) => p.path) || [];
-      const isAllowed = 
-        allowedPaths.includes('*') ||
-        allowedPaths.some((p) => {
-          if (p === '/') return currentPath === '/';
-          return currentPath === p || currentPath.startsWith(p + '/');
-        });
-
-      setHasPermission(isAllowed);
-    } catch (err) {
-      console.error('認証チェックエラー:', err);
-      setIsLoggedIn(false);
-      setHasPermission(false);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
+    let alive = true;
     setLoading(true);
-    checkAuth(pathname);
+    setHasPermission(false);
+    if (pathname === '/login' || pathname.startsWith('/login/')) {
+      window.location.replace('/');
+      return;
+    }
+    if (new URLSearchParams(window.location.search).get('auth_error') === 'discord') {
+      setErrorMsg('Discordログインに失敗しました。ゲームIDでもお試しください。 / Discord login failed.');
+      window.history.replaceState(null, '', pathname);
+    }
+    async function check() {
+      try {
+        const result = await authGet('session');
+        if (!alive) return;
+        if (result.status !== 'ok') {
+          localStorage.removeItem('logged_in_game_id');
+          setIsLoggedIn(false);
+          if (result.status === 'error') setErrorMsg('認証を確認できません。 / Authentication unavailable.');
+          return;
+        }
+        const p = result.profile;
+        const roles = p.roles || ['member'];
+        const paths = p.allowed_paths || [];
+        // Compatibility display value only. Server never trusts this.
+        localStorage.setItem('logged_in_game_id', p.game_id);
+        setActiveRoles(roles);
+        setUserRoleForNav(roles.find(r => r !== 'member') || 'member');
+        setAllowedPaths(paths);
+        setIsLoggedIn(true);
+        setHasPermission(paths.some(p => p === '*' || p === pathname || (p !== '/' && pathname.startsWith(p + '/'))));
+      } catch {
+        if (alive) {
+          setIsLoggedIn(false);
+          setErrorMsg('認証を確認できません。 / Authentication unavailable.');
+        }
+      } finally {
+        if (alive) setLoading(false);
+      }
+    }
+    void check();
+    return () => { alive = false; };
   }, [pathname]);
 
   const handlePasswordLogin = async (e: React.FormEvent) => {
@@ -191,46 +106,26 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
     if (submitting) return;
     setSubmitting(true);
     setErrorMsg('');
-
     try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('game_id', gameIdInput)
-        .single();
-
-      if (error || !data) throw new Error(lang === 'en' ? 'Game ID not found' : 'ゲームIDが見つかりません');
-      if (data.status === 'left') throw new Error(lang === 'en' ? 'This account has left the alliance' : 'このアカウントは退会済みです');
-      if (data.password && data.password !== passwordInput) throw new Error(lang === 'en' ? 'Incorrect password' : 'パスワードが違います');
-
-      await supabase
-        .from('profiles')
-        .update({ last_login_at: new Date().toISOString() })
-        .eq('id', data.id);
-
-      localStorage.setItem('logged_in_game_id', gameIdInput);
-      setLoading(true);
-      await checkAuth(window.location.pathname);
-    } catch (err: any) {
-      setErrorMsg(err.message || (lang === 'en' ? 'Login failed' : 'ログインに失敗しました'));
-      setLoading(false);
+      const result = await authPost('login', { game_id: gameIdInput.trim(), password: passwordInput });
+      if (result.status === 'ok') {
+        setPasswordInput('');
+        window.location.replace('/');
+        return;
+      }
+      setErrorMsg(result.status === 'rate_limited'
+        ? t('試行回数が上限に達しました。15分ほど待ってからお試しください。', 'Too many attempts. Try again in about 15 minutes.')
+        : result.status === 'error' ? t('認証サービスに接続できません。','Authentication service unavailable.')
+        : t('ゲームIDまたはパスワードが違うか、利用できないアカウントです。', 'Invalid credentials or unavailable account.'));
+    } catch {
+      setErrorMsg(t('ログインに失敗しました。','Login failed.'));
     } finally {
       setSubmitting(false);
     }
   };
-
-  const handleDiscordLogin = async () => {
-    setErrorMsg('');
-    try {
-      await supabase.auth.signInWithOAuth({
-        provider: 'discord',
-        options: {
-          redirectTo: `${window.location.origin}/`,
-        },
-      });
-    } catch (err: any) {
-      setErrorMsg(err.message || (lang === 'en' ? 'Discord login failed' : 'Discordログインに失敗しました'));
-    }
+  const handleDiscordLogin = () => { window.location.assign('/api/glx-auth/discord/start'); };
+  const handleLogout = async () => {
+    try { await logout(); } catch { alert(t('ログアウトできませんでした。再試行してください。', 'Logout failed. Please retry.')); }
   };
 
   if (loading) {
@@ -384,23 +279,19 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
                     <ol className="list-decimal list-inside space-y-2 text-xs text-slate-300">
                       <li>
                         {t(
-                          'GLX Discordサーバーの「ログイン(login)」のスレッドで /login のコマンドを入力',
-                          'In the "login" thread on the GLX Discord server, type the /login command.'
+                          'GLX Discordサーバーの「ログイン(login)」のスレッドで /login-info のコマンドを入力',
+                          'In the "login" thread on the GLX Discord server, type the /login-info command.'
                         )}
                         {/* 画像1の表示（public/images/login1.png または public/login1.png に合わせて指定） */}
-                        <div className="my-2 rounded-lg overflow-hidden border border-slate-700 max-w-sm">
-                          <img src="/images/login1.png" alt="Step 1" className="w-full object-cover" />
-                        </div>
+                        
                       </li>
                       <li>
                         {t(
-                          'コマンドでゲームID、パスワードが表示されます',
-                          'Your Game ID and Password will be displayed by the command.'
+                          '配布用パスワードがある場合は確認できます。ない場合は必要なときだけ再発行してください。',
+                          'If a distribution password is available, you can view it. Reissue only if necessary.'
                         )}
                         {/* 画像2の表示 */}
-                        <div className="my-2 rounded-lg overflow-hidden border border-slate-700 max-w-sm">
-                          <img src="/images/login2.png" alt="Step 2" className="w-full object-cover" />
-                        </div>
+                        
                       </li>
                       <li>
                         {t(
@@ -423,9 +314,7 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
                     <li>
                       {t('スクロールを続けて認証', 'Scroll down and authorize')}
                       {/* 画像3の表示 */}
-                      <div className="my-2 rounded-lg overflow-hidden border border-slate-700 max-w-sm">
-                        <img src="/images/login3.png" alt="Step 3" className="w-full object-cover" />
-                      </div>
+                      
                     </li>
                     <li>{t('元のWebページに戻るとログインができています', 'Return to the original web page to complete login.')}</li>
                     <li>{t('Discordのログインができない場合は①ゲームID、パスワードでログインを試してください', 'If Discord login is not available, please try method 1 (Game ID & Password).')}</li>
@@ -488,11 +377,7 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
             )}
           </p>
           <button
-            onClick={() => {
-              localStorage.removeItem('logged_in_game_id');
-              supabase.auth.signOut();
-              window.location.href = '/';
-            }}
+            onClick={handleLogout}
             className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-sm transition cursor-pointer"
           >
             {t('ログイン画面へ戻る', 'Back to Login')}
@@ -504,8 +389,13 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex flex-col flex-1 w-full min-h-screen">
-      <Navigation userRoles={activeRoles} userRole={userRoleForNav} />
-      {children}
+      <Navigation userRoles={activeRoles} userRole={userRoleForNav} allowedPaths={allowedPaths} />
+      {pathname === '/' || pathname === '/login-check' ? children :
+        <section className="m-6 rounded-xl border border-slate-700 bg-[#151c2c] p-6">
+          <h1 className="text-lg font-bold">{t('メンテナンス中', 'Under maintenance')}</h1>
+          <p className="mt-2 text-sm text-slate-400">{t('認証方式の移行中です。この機能はまだ利用できません。','Authentication migration is in progress. This feature is temporarily unavailable.')}</p>
+          <a href="/" className="mt-4 inline-block text-cyan-400">{t('ホームに戻る','Return home')}</a>
+        </section>}
     </div>
   );
 }

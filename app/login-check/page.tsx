@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
-import { supabase } from '@/lib/supabase';
+import { authGet, authPost } from '@/lib/glx-auth-client';
 
 type Profile = {
   id: string;
@@ -12,7 +12,9 @@ type Profile = {
   alliance: string | null;
   banned?: boolean | null;
   last_login_at?: string | null;
-  password?: string | null;
+  can_manage_password?: boolean;
+  delivery_available?: boolean;
+  delivery_expires_at?: string | null;
 };
 
 type AllianceItem = {
@@ -27,6 +29,8 @@ export default function LoginCheckPage() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [alliances, setAlliances] = useState<AllianceItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError,setLoadError] = useState('');
+  const [selected,setSelected] = useState<Profile | null>(null);
   
   // フィルター・検索用ステート
   const [searchQuery, setSearchQuery] = useState('');
@@ -37,36 +41,20 @@ export default function LoginCheckPage() {
   const [copiedNotification, setCopiedNotification] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  // データ取得
-  useEffect(() => {
-    async function fetchData() {
-      try {
-        setLoading(true);
-
-        // プロフィール一覧取得
-        const { data: profileData, error: profileError } = await supabase
-          .from('profiles')
-          .select('*');
-        if (profileError) throw profileError;
-        setProfiles(profileData || []);
-
-        // 同盟リスト取得 (display_order順)
-        const { data: allianceData, error: allianceError } = await supabase
-          .from('alliance_list')
-          .select('*')
-          .order('display_order', { ascending: true });
-        if (!allianceError && allianceData) {
-          setAlliances(allianceData);
-        }
-
-      } catch (err) {
-        console.error('データ取得エラー:', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchData();
-  }, []);
+  async function fetchData() {
+    try {
+      setLoadError('');
+      setLoading(true);
+      const result = await authGet('staff/list');
+      if (result.status !== 'ok') throw new Error('権限がないか、取得できませんでした。');
+      setProfiles(result.profiles || []);
+      setAlliances(result.alliances || []);
+    } catch {
+      setProfiles([]);
+      setLoadError('ログイン管理情報を取得できません。権限と接続状況を確認してください。');
+    } finally { setLoading(false); }
+  }
+  useEffect(() => { void fetchData(); }, []);
 
   // 有効なDiscord連携かどうかを判定するヘルパー
   const hasValidDiscord = (discordId: string | null) => {
@@ -157,7 +145,8 @@ Please log in using the URL, Game ID, and Password below to check your access.
   return (
     <div className="min-h-screen w-full bg-[#0b0f19] text-slate-100 p-6">
       <div className="max-w-7xl mx-auto space-y-6">
-        <h1 className="text-2xl font-bold text-white">ログイン確認ページ</h1>
+        <h1 className="text-2xl font-bold text-white">ログイン管理</h1>
+        {loadError && <p role="alert" className="text-rose-300">{loadError}</p>}
 
         {/* ヘッダーエリア */}
         <div className="flex flex-wrap items-center justify-between gap-4 bg-[#151c2c] border border-slate-800 p-4 rounded-xl shadow">
@@ -235,7 +224,7 @@ Please log in using the URL, Game ID, and Password below to check your access.
                   <th className="p-4">ログイン履歴 / 連携状態</th>
                   <th className="p-4">最終ログイン日時</th>
                   <th className="p-4 text-center">ゲームIDコピー</th>
-                  <th className="p-4 text-center">パスワードコピー</th>
+                  <th className="p-4 text-center">パスワード管理</th>
                 </tr>
               </thead>
               <tbody className="text-sm divide-y divide-slate-800 text-slate-200">
@@ -280,16 +269,11 @@ Please log in using the URL, Game ID, and Password below to check your access.
                           )}
                         </td>
                         <td className="p-4 text-center">
-                          {p.password ? (
-                            <button
-                              onClick={() => handleCopy(p.password!, `pw-${p.id}`)}
-                              className="bg-slate-800 hover:bg-slate-700 text-rose-400 px-3 py-1.5 rounded text-xs font-medium transition cursor-pointer border border-slate-700"
-                            >
-                              {copiedId === `pw-${p.id}` ? 'コピー完了!' : 'PWコピー'}
+                          {p.can_manage_password ? (
+                            <button onClick={() => setSelected(p)} className="bg-slate-800 hover:bg-slate-700 text-cyan-400 px-3 py-1.5 rounded text-xs border border-slate-700">
+                              {p.delivery_available ? '配布用PW確認' : 'PW管理'}
                             </button>
-                          ) : (
-                            <span className="text-slate-600 text-xs">-</span>
-                          )}
+                          ) : <span className="text-slate-500 text-xs">対象外</span>}
                         </td>
                       </tr>
                     );
@@ -300,6 +284,73 @@ Please log in using the URL, Game ID, and Password below to check your access.
           </div>
         </div>
       </div>
+      {selected && <PasswordModal key={selected.id} profile={selected} onClose={() => {setSelected(null); void fetchData();}} />}
     </div>
   );
+}
+type Delivery = { status: string; generation?: string; expires_at?: string; password?: string };
+function PasswordModal({profile,onClose}:{profile:Profile;onClose:()=>void}) {
+  const [delivery,setDelivery] = useState<Delivery | null>(null);
+  const [busy,setBusy] = useState(true);
+  const [error,setError] = useState('');
+  const [copied,setCopied] = useState(false);
+  const [confirm,setConfirm] = useState<'reissue'|'mark_delivered'|null>(null);
+  const [timedOut,setTimedOut] = useState(false);
+  useEffect(()=>{
+    let active = true;
+    authPost('staff/password',{profile_id:profile.id,action:'status'}).then(result=>{
+      if(active) setDelivery(result);
+    }).catch(()=>{if(active)setError('取得できませんでした。');}).finally(()=>{if(active)setBusy(false);});
+    return ()=>{active=false;};
+  },[profile.id]);
+  useEffect(()=>{
+    const expiry = delivery?.expires_at ? new Date(delivery.expires_at).getTime() : Infinity;
+    const timeout = setTimeout(()=>{
+      setTimedOut(true);
+      setDelivery(old=>old ? {...old,password:undefined}:null);
+    },Math.min(600000,Math.max(0,expiry-Date.now())));
+    return ()=>clearTimeout(timeout);
+  },[delivery?.generation,delivery?.expires_at]);
+  async function run(action:'get'|'reissue'|'mark_delivered'|'status') {
+    if(busy || timedOut) return;
+    setBusy(true);setError('');setCopied(false);setConfirm(null);
+    setDelivery(old=>old ? {...old,password:undefined}:null);
+    try {
+      const result = await authPost('staff/password',{profile_id:profile.id,action,generation:delivery?.generation});
+      if(result.status==='stale') { setError('別の操作で変更されました。現在の情報を確認してください。'); setDelivery(await authPost('staff/password',{profile_id:profile.id,action:'status'})); }
+      else setDelivery(result);
+    } catch { setError('処理結果を確認できません。再発行を繰り返さず、画面を閉じて現在の状態を確認してください。'); }
+    finally {setBusy(false);}
+  }
+  const available = delivery?.status === 'available';
+  const manageable = available || delivery?.status === 'reissue_required' || delivery?.status === 'delivered';
+  const btn = 'px-4 py-2 rounded-lg text-sm border border-slate-600 disabled:opacity-50';
+  return <div className="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-4">
+    <section role="dialog" aria-modal="true" aria-label="パスワード管理" className="w-full max-w-lg bg-[#151c2c] border border-slate-700 rounded-2xl p-6 space-y-4">
+      <div className="flex justify-between items-center"><h2 className="text-xl font-bold">パスワード管理</h2><button disabled={busy} onClick={onClose} aria-label="閉じる" className="text-slate-300 text-xl">×</button></div>
+      <p className="text-slate-200">{profile.name}　<span className="text-slate-400">ID: {profile.game_id}</span></p>
+      {busy && <p className="text-slate-400">確認中...</p>}
+      {error && <p role="alert" className="text-rose-300 text-sm">{error}</p>}
+      {timedOut ? <p className="text-amber-300">表示時間が終了しました。閉じてもう一度開いてください。</p> : <>
+      {!busy && available && <div className="space-y-2">
+        <p className="text-sm text-emerald-300">配布用パスワードあり</p>
+        <p className="text-xs text-slate-400">確認期限: {delivery?.expires_at ? new Date(delivery.expires_at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+' JST':'-'}</p>
+        {delivery?.password ? <div className="flex flex-wrap items-center gap-2"><code className="break-all bg-slate-950 rounded px-3 py-2">{delivery.password}</code><button className={btn+' bg-cyan-700'} onClick={async()=>{try{await navigator.clipboard.writeText(delivery.password!);setCopied(true);}catch{setError('コピーできませんでした。');}}}>{copied?'コピー済み':'コピー'}</button></div>
+          : <button className={btn+' bg-cyan-700'} onClick={()=>run('get')}>パスワードを表示</button>}
+      </div>}
+      {!busy && (delivery?.status==='reissue_required' || delivery?.status==='delivered') && <p className="text-sm text-slate-300">配布用パスワードはありません。既存のパスワードは引き続き有効です。必要な場合のみ再発行してください。</p>}
+      {!busy && delivery && !manageable && <p className="text-sm text-rose-300">このアカウントのパスワードを管理できません。</p>}
+      {!busy && manageable && delivery?.generation && !confirm && <div className="flex flex-wrap gap-2">
+        {available && <button className={btn} onClick={()=>setConfirm('mark_delivered')}>配布完了</button>}
+        <button className={btn+' text-rose-300'} onClick={()=>setConfirm('reissue')}>再発行</button>
+      </div>}
+      {confirm && <div className="border border-amber-500/60 p-3 rounded-xl space-y-3">
+        <p className="text-sm text-amber-200">{confirm==='reissue'?'再発行すると現在のパスワードとログインセッションが無効になります。実行しますか？':'配布が完了しましたか？ 配布用の保存データを削除します。パスワード自体は引き続き利用できます。'}</p>
+        <div className="flex gap-2"><button className={btn} onClick={()=>setConfirm(null)}>キャンセル</button><button className={btn+' bg-rose-800'} onClick={()=>run(confirm)}>実行する</button></div>
+      </div>}
+      {manageable && <p className="text-xs text-slate-400">新規・再発行の配布用パスワードは最長30日間保存されます。コピーしただけでは配布完了になりません。</p>}
+      </>}
+      <button onClick={onClose} disabled={busy} className={btn+' w-full bg-slate-800'}>閉じる</button>
+    </section>
+  </div>;
 }

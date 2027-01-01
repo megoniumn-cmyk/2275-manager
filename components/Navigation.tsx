@@ -4,13 +4,8 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { createClient } from '@supabase/supabase-js';
+import { authGet, logout } from '@/lib/glx-auth-client';
 import { fetchDictionary } from '@/lib/translation';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
 
 interface PageItem {
   path: string;
@@ -23,9 +18,10 @@ interface PageItem {
 interface NavigationProps {
   userRoles?: string[];
   userRole?: string;
+  allowedPaths?: string[];
 }
 
-export default function Navigation({ userRoles, userRole = 'member' }: NavigationProps) {
+export default function Navigation({ userRoles, userRole = 'member', allowedPaths: serverPaths = [] }: NavigationProps) {
   const pathname = usePathname();
   const router = useRouter();
   
@@ -139,43 +135,20 @@ export default function Navigation({ userRoles, userRole = 'member' }: Navigatio
         };
         setRoleDisplay(roleMap[primaryRole] || 'MEMBER');
 
-        if (isMaster) {
-          setAllowedPaths(['*']);
-        } else {
-          const { data: permData } = await supabase
-            .from('role_permissions')
-            .select('path')
-            .in('web_role', roles);
-
-          if (permData) {
-            setAllowedPaths(permData.map((p) => p.path));
-          } else {
-            setAllowedPaths([]);
-          }
-        }
-
-        const { data: pageData } = await supabase
-          .from('page_list')
-          .select('*')
-          .eq('open', true)
-          .order('display_order', { ascending: true });
-
-        if (pageData) {
-          setPages(pageData);
-        }
+        setAllowedPaths(serverPaths);
+        const result = await authGet('pages');
+        if (result.status === 'ok') setPages(result.pages);
+        else setPages([]);
       } catch (err) {
         console.error('ナビゲーション権限取得エラー:', err);
       }
     };
 
     fetchPermissions();
-  }, [userRoles, userRole, pathname]);
+  }, [userRoles, userRole, pathname, serverPaths]);
 
   const handleLogout = async () => {
-    localStorage.removeItem('logged_in_game_id');
-    localStorage.removeItem('redirect_after_login');
-    await supabase.auth.signOut();
-    window.location.href = '/';
+    try { await logout(); } catch { alert('ログアウトに失敗しました / Logout failed'); }
   };
 
   // 確実な翻訳解決用ヘルパー
@@ -193,7 +166,7 @@ export default function Navigation({ userRoles, userRole = 'member' }: Navigatio
         <Link href="/" className="flex items-center gap-2 hover:opacity-85 transition cursor-pointer shrink-0">
           <img 
             src="/icon.png" 
-            alt="2275 MANAGER Icon" 
+            alt="2480 MANAGER Icon" 
             className="w-7 h-7 rounded-lg object-cover shadow-sm border border-slate-700/80"
           />
           <span className="text-base font-bold text-white tracking-wide whitespace-nowrap">2480 MANAGER</span>
