@@ -81,7 +81,12 @@ export async function POST(req: NextRequest) {
       };
       return json({status:'error',message:messages[String(result.status)] || '操作できませんでした。'},400);
     }
-    if (!object(body) || body.action !== 'csv-write' || !object(body.row) || !object(body.row.values) || !object(body.preview)) return json({status:'error',message:'入力形式が不正です。'},400);
+    if (!object(body) || !['csv-write','identity-edit'].includes(String(body.action)) || !object(body.row) || !object(body.row.values) || !object(body.preview)) return json({status:'error',message:'入力形式が不正です。'},400);
+    const identityEdit = body.action === 'identity-edit';
+    if (identityEdit && (typeof body.new_game_id !== 'string' || !/^\d{1,20}$/.test(body.new_game_id)
+      || typeof body.new_discord_id !== 'string' || body.new_discord_id.length > 128)) {
+      return json({status:'error',message:'新しいゲームIDまたはDiscord IDが不正です。'},400);
+    }
     const values = body.row.values;
     if (!Object.keys(values).every(k => MEMBER_CSV_HEADERS.includes(k) && typeof values[k] === 'string' && (values[k] as string).length <= 20000)
       || typeof values.game_id !== 'string' || !/^\d{1,20}$/.test(values.game_id)) return json({status:'error',message:'CSVの列またはゲームIDが不正です。'},400);
@@ -104,6 +109,32 @@ export async function POST(req: NextRequest) {
     const keys = Object.keys(plan.payload);
     const preview = body.preview;
     if (keys.length !== Object.keys(preview).length || keys.some(k => plan.payload[k] !== preview[k])) return conflict();
+    if (identityEdit) {
+      if (!current || !object(expected)) return conflict();
+      const newGame = String(body.new_game_id);
+      const newDiscord = String(body.new_discord_id).trim();
+      if (newDiscord !== String(current.discord_id ?? '') && newDiscord !== '' && !/^\d{17,20}$/.test(newDiscord)) {
+        return json({status:'error',message:'Discord IDは17〜20桁の数字、未連携に戻す場合は空欄にしてください。'},400);
+      }
+      const result = await rpc('glx_member_identity_v1', {
+        p_token: token(req), p_game_id: gameId, p_discord_id: current.discord_id ?? null,
+        p_updated_at: current.updated_at ?? null, p_new_game_id: newGame,
+        p_new_discord_id: newDiscord, p_updates: plan.payload,
+      });
+      if (result.status === 'ok' && result.operation === 'updated') return json(result);
+      if (result.status === 'forbidden') return denied();
+      if (result.status === 'conflict') return conflict();
+      const messages: Record<string,string> = {
+        protected:'自分自身、Web管理権限を持つアカウント、または保護対象のIDは変更できません。リーダーのDiscord ID変更にも個別確認が必要です。',
+        duplicate:'このIDは既に登録されています。重複登録はできません。',
+        history_conflict:'変更先のIDに既存の履歴があるため変更できません。データの統合が必要か確認してください。',
+        request_conflict:'Discord認証申請と競合しています。認証申請の確認が必要です。',
+        invalid_discord:'Discord IDは17〜20桁の数字、未連携に戻す場合は空欄にしてください。',
+        invalid_main:'自身をメインアカウントには指定できません。',
+        invalid:'IDまたは編集内容が不正です。',
+      };
+      return json({status:'error',message:messages[String(result.status)] || 'IDを変更できませんでした。'},400);
+    }
     if (!keys.length) return conflict();
     if (current) {
       let q = client.from('members').update({...plan.payload, updated_at: new Date().toISOString()}).eq('game_id',gameId);

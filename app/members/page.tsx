@@ -365,22 +365,35 @@ export default function MembersPage() {
     setEditBusy(true);
     let sent = false;
     try {
-      const row = makeMemberFormRow(editingMember, editOriginal);
-      if (!editOriginal && members.some(m => String(m.game_id ?? '').trim() === row.values.game_id)) {
+      const newGame = String(editingMember.game_id ?? '').trim();
+      const newDiscord = String(editingMember.discord_id ?? '').trim();
+      const identityEdit = !!editOriginal && (newGame !== editOriginal.game_id || newDiscord !== String(editOriginal.discord_id ?? ''));
+      if (!/^\d{1,20}$/.test(newGame)) throw new Error('ゲームIDは1〜20桁の数字で入力してください');
+      if (identityEdit && newDiscord !== String(editOriginal?.discord_id ?? '') && newDiscord !== '' && !/^\d{17,20}$/.test(newDiscord)) {
+        throw new Error('Discord IDは17〜20桁の数字、未連携に戻す場合は空欄にしてください。');
+      }
+      // Ordinary fields are diffed against the ORIGINAL ID, then saved atomically
+      // with the new identity by the same RPC, never as a second request.
+      const row = makeMemberFormRow(identityEdit ? {...editingMember,game_id:editOriginal!.game_id} : editingMember, editOriginal);
+      if ((!editOriginal || identityEdit) && members.some(m => m.game_id !== editOriginal?.game_id && String(m.game_id ?? '').trim() === newGame)) {
         throw new Error('このゲームIDはすでに登録されています。');
       }
-      if (row.values.main_game_id === row.values.game_id) throw new Error('自身をメインアカウントには指定できません。');
+      if (row.values.main_game_id && [newGame, row.values.game_id, newDiscord].includes(row.values.main_game_id)) throw new Error('自身をメインアカウントには指定できません。');
       const plan = makeMemberCsvPlan(row, editOriginal, allianceOptions, transferOptions);
-      if (!Object.keys(plan.payload).length) { setEditingMember(null); setEditOriginal(null); setMainSearch(''); setOperationNotice({message:'変更はありません。'}); return; }
+      if (!identityEdit && !Object.keys(plan.payload).length) { setEditingMember(null); setEditOriginal(null); setMainSearch(''); setOperationNotice({message:'変更はありません。'}); return; }
       setOperationNotice(null);
       sent = true;
       const result = await membersRequest({
-        action: 'csv-write', row,
+        action: identityEdit ? 'identity-edit' : 'csv-write', row,
+        ...(identityEdit ? {new_game_id:newGame,new_discord_id:newDiscord} : {}),
         expected: editOriginal ? { discord_id: editOriginal.discord_id ?? null, updated_at: editOriginal.updated_at ?? null } : null,
         preview: plan.payload,
       });
       if (result.operation !== (editOriginal ? 'updated' : 'inserted')) throw new Error('予期しない応答です。');
-      setOperationNotice({message: editOriginal ? '更新しました。' : '登録しました。ログイン情報はログイン管理から確認できます。'});
+      setOperationNotice({message: identityEdit
+        ? 'IDを更新しました。パスワードは変更されていません。対象ユーザーは再ログインしてください。' +
+          (result.discord_changed ? ' Discord IDの変更によるサーバー所属・ロールの変更は行いません。' : '')
+        : editOriginal ? '更新しました。' : '登録しました。ログイン情報はログイン管理から確認できます。'});
       setEditingMember(null);
       setEditOriginal(null);
       setMainSearch('');
@@ -950,7 +963,7 @@ export default function MembersPage() {
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">ゲームID *</label>
                     <input
-                      type="text" inputMode="numeric" required pattern="[0-9]{1,20}" readOnly={!!editOriginal}
+                      type="text" inputMode="numeric" required pattern="[0-9]{1,20}"
                       value={editingMember.game_id || ''}
                       onChange={(e) => setEditingMember({ ...editingMember, game_id: e.target.value })}
                       className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
@@ -1249,10 +1262,13 @@ export default function MembersPage() {
                     <label className="block text-xs font-semibold text-slate-300 mb-1">Discord ID</label>
                     <input
                       type="text"
-                      value={editOriginal ? editingMember.discord_id || '' : '未連携（自動設定）'}
-                      readOnly title="Discord連携は移行中"
+                      value={editOriginal ? (/^\d{17,20}$/.test(editingMember.discord_id || '') || editingMember.discord_id !== editOriginal.discord_id ? editingMember.discord_id || '' : '') : ''}
+                      onChange={e => setEditingMember({...editingMember,discord_id:e.target.value})}
+                      inputMode="numeric" readOnly={!editOriginal} placeholder="未連携（空欄）"
+                      title="既存メンバーのDiscord IDを変更できます。本人のIDを確認して入力してください。"
                       className="w-full bg-[#0b0f19] border border-slate-700 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-cyan-500 font-mono"
                     />
+                    {editOriginal && <p className="text-xs text-slate-400 mt-1">本人のDiscord IDを入力。空欄で未連携に戻ります。</p>}
                   </div>
 
                   <div className="md:col-span-2 lg:col-span-3">
