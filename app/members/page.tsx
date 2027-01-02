@@ -382,6 +382,53 @@ export default function MembersPage() {
       }
       if (row.values.main_game_id && [newGame, row.values.game_id, newDiscord].includes(row.values.main_game_id)) throw new Error('自身をメインアカウントには指定できません。');
       const plan = makeMemberCsvPlan(row, editOriginal, allianceOptions, transferOptions);
+      // A real Discord ID already assigned to another game is an explicit representative transfer.
+      const source = editOriginal && /^\d{17,20}$/.test(newDiscord) && newDiscord !== editOriginal.discord_id
+        ? members.find(m => m.game_id !== editOriginal.game_id && m.discord_id === newDiscord)
+        : undefined;
+      if (source && editOriginal) {
+        if (newGame !== editOriginal.game_id || Object.keys(plan.payload).some(k => k !== 'main_game_id') ||
+          ('main_game_id' in plan.payload && plan.payload.main_game_id !== null && plan.payload.main_game_id !== '')) {
+          throw new Error('連携先変更は単独で保存してください。他の編集内容は先に保存してください。');
+        }
+        if (editOriginal.status !== 'active' || !String(editOriginal.discord_id ?? '').startsWith('no_discord_gameid_')) {
+          throw new Error('変更先は在籍中かつDiscord未連携のアカウントに限ります。');
+        }
+        const refs = [source.game_id,source.discord_id];
+        const children = members.filter(m => m.status === 'active' && m.game_id !== source.game_id &&
+          m.game_id !== editOriginal.game_id && refs.includes(String(m.main_game_id ?? '').trim()));
+        const label = (m: Member) => m.name + '（' + m.game_id + '）';
+        const description = [
+          'Discord連携先を変更します。同じ所有者のアカウントであることを確認してください。',
+          '変更前：' + label(source) + (source.status === 'left' ? '［除名済み］' : '［在籍中］'),
+          '変更後：' + label(editOriginal) + '［代表・在籍中］',
+          'Discord ID：' + newDiscord,
+          source.status === 'left'
+            ? '旧代表：除名のまま未連携に変更し、除名Discord確認を完了扱いにします。'
+            : '旧代表：在籍のまま未連携に変更し、新代表をメインアカウントに設定します。',
+          '新代表：メインアカウント欄を空欄にします。',
+          '他の在籍サブ：' + (children.length ? children.map(label).join('、') + ' を新代表に付け替えます。' : 'なし'),
+          'パスワード・Web権限・過去の履歴は移しません。対象2アカウントのWebセッションは無効化されます。Discordのキックは行いません。',
+        ].join('\n\n');
+        if (!window.confirm(description)) return;
+        sent = true;
+        setOperationNotice(null);
+        const result = await membersRequest({
+          action:'discord-transfer',source_game_id:source.game_id,target_game_id:editOriginal.game_id,
+          discord_id:newDiscord,source_updated_at:source.updated_at ?? null,target_updated_at:editOriginal.updated_at ?? null,
+          target_discord_id:editOriginal.discord_id,source_status:source.status,
+          expected_children:children.map(m => m.game_id).sort(),
+        });
+        if (result.operation !== 'discord-transferred') throw new Error('予期しない応答です。');
+        setOperationNotice({message:'Discord連携先を変更しました。代表・サブの設定を更新しました。BotがDiscord所属を再確認します。対象ユーザーは再ログインしてください。'});
+        setEditingMember(null);
+        setEditOriginal(null);
+        setMainSearch('');
+        setCheckedRows({});
+        setDiscordCheckRows({});
+        await fetchData();
+        return;
+      }
       if (!identityEdit && !Object.keys(plan.payload).length) { setEditingMember(null); setEditOriginal(null); setMainSearch(''); setOperationNotice({message:'変更はありません。'}); return; }
       setOperationNotice(null);
       sent = true;

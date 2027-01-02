@@ -68,6 +68,37 @@ export async function POST(req: NextRequest) {
       if (error || !data || data.label !== label) return failure();
       return json({status:'ok',label});
     }
+    if (object(body) && body.action === 'discord-transfer') {
+      const { source_game_id, target_game_id, discord_id, source_updated_at, target_updated_at,
+        target_discord_id, source_status, expected_children } = body;
+      const game = (v: unknown): v is string => typeof v === 'string' && /^\d{1,20}$/.test(v);
+      const stamp = (v: unknown) => v === null || typeof v === 'string' && v.length <= 128;
+      if (!game(source_game_id) || !game(target_game_id) || source_game_id === target_game_id ||
+          typeof discord_id !== 'string' || !/^\d{17,20}$/.test(discord_id) ||
+          !stamp(source_updated_at) || !stamp(target_updated_at) ||
+          typeof target_discord_id !== 'string' || !target_discord_id.startsWith('no_discord_gameid_') || target_discord_id.length > 128 ||
+          (source_status !== 'active' && source_status !== 'left') ||
+          !Array.isArray(expected_children) || expected_children.length > 1000 || !expected_children.every(game) ||
+          new Set(expected_children).size !== expected_children.length) {
+        return json({status:'error',message:'連携先変更の確認情報が不正です。'},400);
+      }
+      const result = await rpc('glx_move_discord_representative_v1', {
+        p_token: token(req), p_source_game_id: source_game_id, p_target_game_id: target_game_id,
+        p_discord_id: discord_id, p_source_updated_at: source_updated_at, p_target_updated_at: target_updated_at,
+        p_target_discord_id: target_discord_id, p_source_status: source_status,
+        p_expected_children: [...expected_children].sort(),
+      });
+      if (result.status === 'ok' && result.operation === 'discord-transferred') return json(result);
+      if (result.status === 'forbidden') return denied();
+      if (result.status === 'conflict') return conflict();
+      const messages: Record<string,string> = {
+        protected:'管理権限・リーダー・アクセス制限などの保護対象が含まれています。個別確認が必要です。',
+        invalid_relationship:'代表・サブの関係、未連携の状態、在籍状況を確認してください。',
+        request_conflict:'別のDiscord認証申請またはIDと競合しています。運営確認が必要です。',
+        invalid:'連携先変更の入力内容が不正です。',
+      };
+      return json({status:'error',message:messages[String(result.status)] || '連携先を変更できませんでした。'},400);
+    }
     if (object(body) && body.action === 'lifecycle') {
       const { game_id, discord_id, updated_at, expected_status, operation } = body;
       if (typeof game_id !== 'string' || !/^\d{1,20}$/.test(game_id) ||
