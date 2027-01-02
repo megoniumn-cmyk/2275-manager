@@ -655,7 +655,7 @@ export default function MembersPage() {
                 </span>
               )}
             </div>
-            <p className="text-sm text-slate-400 mt-1">メンバー管理・CSV入出力（認証移行テスト中・MASTER限定）</p>
+            <p className="text-sm text-slate-400 mt-1">メンバー管理・CSV入出力</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">

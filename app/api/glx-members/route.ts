@@ -10,7 +10,7 @@ const conflict = () => json({ status: 'error', message: '操作中にデータ�
 const failure = () => json({ status: 'error', message: 'データベース操作に失敗しました。再読み込みして確認してください。' }, 500);
 async function authorized(req: NextRequest) {
   const p = await session(req);
-  return p && Array.isArray(p.roles) && p.roles.includes('master') && allowed(p, '/members');
+  return p && allowed(p, '/members');
 }
 // Page rather than silently truncating rows at the Data API maximum.
 async function readAll(client: ReturnType<typeof db>, table: string, columns: string, order1: string, order2?: string) {
@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
     if (raw.length > 65536) return json({status:'error',message:'1行のデータが大きすぎます。'},400);
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json({status:'error',message:'入力形式が不正です。'},400); }
-    // Only MASTER + /members access, checked above. This action writes the option list only.
+    // Authenticated /members access, checked above. This action writes the option list only.
     if (object(body) && body.action === 'add-transfer-option') {
       const label = typeof body.label === 'string' ? body.label.trim() : '';
       if (Object.keys(body).length !== 2 || !label || label.length > 100 ||
