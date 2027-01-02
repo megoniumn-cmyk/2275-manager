@@ -2,13 +2,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { createClient } from '@supabase/supabase-js';
-import AuthGuard from '@/components/AuthGuard';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+import { getPermissions, updatePermissions } from '@/lib/glx-permissions-client';
 
 interface RoleItem {
   web_role: string;
@@ -32,94 +26,32 @@ function RoleMasterContent() {
   const [permissions, setPermissions] = useState<PermissionItem[]>([]);
   const [isMaster, setIsMaster] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   const fetchData = async () => {
     try {
-      const savedGameId = localStorage.getItem('logged_in_game_id');
-      let currentRole = 'member';
-
-      if (savedGameId) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('web_role')
-          .eq('game_id', savedGameId)
-          .maybeSingle();
-        if (profile?.web_role) {
-          currentRole = profile.web_role;
-        }
-      }
-
-      if (currentRole !== 'master' && currentRole !== 'admin') {
-        setIsMaster(false);
-        setLoading(false);
-        return;
-      }
-
+      setError('');
+      const result = await getPermissions('matrix');
+      setRoles(result.roles);
+      setPages(result.pages);
+      setPermissions(result.permissions);
       setIsMaster(true);
-
-      // 1. roles テーブルからロール一覧を取得
-      const { data: roleData } = await supabase
-        .from('roles')
-        .select('web_role, role_name')
-        .order('display_order', { ascending: true });
-
-      if (roleData) setRoles(roleData);
-
-      // 2. page_list テーブルからページ一覧を取得（display_order順）
-      const { data: pageData } = await supabase
-        .from('page_list')
-        .select('path, page_name, display_order')
-        .order('display_order', { ascending: true, nullsFirst: false })
-        .order('id', { ascending: true });
-
-      if (pageData) setPages(pageData);
-
-      // 3. role_permissions から現在の権限設定を取得
-      const { data: permData } = await supabase
-        .from('role_permissions')
-        .select('web_role, path');
-
-      if (permData) setPermissions(permData);
-
     } catch (err) {
-      console.error('データ取得エラー:', err);
-    } finally {
-      setLoading(false);
-    }
+      setIsMaster(false);
+      setError(err instanceof Error ? err.message : 'データ取得エラー');
+    } finally { setLoading(false); }
   };
 
-  useEffect(() => {
-    fetchData();
-  }, []);
+  useEffect(() => { void fetchData(); }, []);
 
-  // チェックボックス切替時（pathをキーとして role_permissions を更新）
   const handleToggle = async (web_role: string, path: string, currentHasAccess: boolean) => {
-    // 1. 画面の表示を即座に切り替え（楽観的UI）
-    if (currentHasAccess) {
-      setPermissions(prev => prev.filter(p => !(p.web_role === web_role && p.path === path)));
-    } else {
-      setPermissions(prev => [...prev, { web_role, path }]);
-    }
-
-    // 2. 裏でSupabaseのデータを更新
-    if (currentHasAccess) {
-      const { error } = await supabase
-        .from('role_permissions')
-        .delete()
-        .match({ web_role, path });
-      if (error) {
-        alert('変更の保存に失敗しました: ' + error.message);
-        fetchData(); // 失敗した場合は再取得して復元
-      }
-    } else {
-      const { error } = await supabase
-        .from('role_permissions')
-        .insert([{ web_role, path }]);
-      if (error) {
-        alert('変更の保存に失敗しました: ' + error.message);
-        fetchData(); // 失敗した場合は再取得して復元
-      }
-    }
+    if (busy) return;
+    setBusy(true);
+    try {
+      await updatePermissions('update_page', { web_role, path, expected:currentHasAccess, enabled:!currentHasAccess });
+    } catch (err) { alert(err instanceof Error ? err.message : '変更の保存に失敗しました。'); }
+    finally { await fetchData(); setBusy(false); }
   };
 
   if (loading) {
@@ -135,7 +67,7 @@ function RoleMasterContent() {
       <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col items-center justify-center p-4">
         <div className="bg-[#151c2c] border border-red-500/30 p-8 rounded-2xl text-center space-y-3">
           <h1 className="text-xl font-bold text-red-400">⛔ アクセス権限がありません</h1>
-          <p className="text-sm text-slate-400">この画面は最高権限を持つユーザーのみ閲覧できます。</p>
+          <p className="text-sm text-slate-400">{error || 'この画面は最高権限を持つユーザーのみ閲覧できます。'}</p>
         </div>
       </div>
     );
@@ -180,7 +112,7 @@ function RoleMasterContent() {
                     // ② ホーム、アンケート回答（全ロールでチェック入り・編集不可）
                     const isAlwaysAllowedPage =
                       page.path === '/' ||
-                      page.path === '/answer' ||
+                      page.path === '/answer' || page.path === '/surveys/answer' ||
                       page.page_name === 'ホーム' ||
                       page.page_name === 'アンケート回答';
 
@@ -194,7 +126,7 @@ function RoleMasterContent() {
                       page.path === '/role_master' ||
                       page.page_name === 'ページアクセス権限';
 
-                    // ① 管理人(admin)は上記固定行以外すべて編集可能
+                    // 固定行以外はマスターが編集可能
                     let isChecked = hasAccess;
                     let isDisabled = false;
 
@@ -217,7 +149,7 @@ function RoleMasterContent() {
                         <input
                           type="checkbox"
                           checked={isChecked}
-                          disabled={isDisabled}
+                          disabled={isDisabled || busy || permissions.some(p => p.web_role === roleKey && p.path === '*')}
                           onChange={() => handleToggle(roleKey, page.path, hasAccess)}
                           className="w-4 h-4 accent-cyan-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         />

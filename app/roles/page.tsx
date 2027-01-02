@@ -4,12 +4,7 @@
 import { normalizeSearch } from '@/lib/glx-search';
 
 import { useState, useEffect } from 'react';
-import { createClient } from '@supabase/supabase-js';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+import { getPermissions, updatePermissions } from '@/lib/glx-permissions-client';
 
 interface ProfileItem {
   id: string;
@@ -49,26 +44,28 @@ const ROLE_LIST: RoleMeta[] = [
 export default function RolesPage() {
   const [profiles, setProfiles] = useState<ProfileItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [actor, setActor] = useState<{id:string; master:boolean} | null>(null);
+  const canEdit = (p: ProfileItem, key: keyof ProfileItem) => !!actor && (actor.master || (!p.is_master && !p.is_admin && p.id !== actor.id && key !== 'is_admin'));
 
   // モーダル用ステート
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchModalQuery, setSearchModalQuery] = useState('');
-  const [allProfiles, setAllProfiles] = useState<ProfileItem[]>([]);
   const [selectedTargetUser, setSelectedTargetUser] = useState<ProfileItem | null>(null);
   const [modalRoles, setModalRoles] = useState<{ [key: string]: boolean }>({});
 
   const fetchProfiles = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .order('name', { ascending: true, nullsFirst: false });
-
-      if (error) throw error;
-      if (data) setProfiles(data);
+      setError('');
+      const result = await getPermissions('profiles');
+      setProfiles(result.profiles);
+      setActor(result.actor);
     } catch (err) {
-      console.error('データ取得エラー:', err);
+      setProfiles([]);
+      setActor(null);
+      setError(err instanceof Error ? err.message : 'データ取得エラー');
     } finally {
       setLoading(false);
     }
@@ -95,35 +92,24 @@ export default function RolesPage() {
 
   // チェックボックス変更時の処理（テーブル内）
   const handleRoleToggle = async (id: string, roleKey: keyof ProfileItem, currentValue: boolean) => {
-    const newValue = !currentValue;
-
-    setProfiles((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, [roleKey]: newValue } : p))
-    );
-
-    const { error } = await supabase
-      .from('profiles')
-      .update({ [roleKey]: newValue })
-      .eq('id', id);
-
-    if (error) {
-      alert('権限の更新に失敗しました: ' + error.message);
-      fetchProfiles();
-    }
+    const target = profiles.find(p => p.id === id);
+    if (busy || !target || !canEdit(target, roleKey)) return;
+    setBusy(true);
+    try {
+      await updatePermissions('update_roles', { profile_id:id, expected:{[roleKey]:currentValue}, changes:{[roleKey]:!currentValue} });
+      if (actor?.id === id) { window.location.reload(); return; }
+    } catch (err) { alert(err instanceof Error ? err.message : '権限の更新に失敗しました。'); }
+    finally { await fetchProfiles(); setBusy(false); }
   };
 
-  const handleOpenModal = async () => {
+  const handleOpenModal = () => {
     setIsModalOpen(true);
     setSelectedTargetUser(null);
     setSearchModalQuery('');
     setModalRoles({});
-    if (allProfiles.length === 0) {
-      const { data } = await supabase.from('profiles').select('*').order('name', { ascending: true });
-      if (data) setAllProfiles(data);
-    }
   };
 
-  const searchModalResults = allProfiles.filter((p) => {
+  const searchModalResults = profiles.filter((p) => {
     if (!searchModalQuery.trim()) return false;
     const query = normalizeSearch(searchModalQuery);
     const nameMatch = normalizeSearch(p.name).includes(query) || false;
@@ -145,26 +131,27 @@ export default function RolesPage() {
   };
 
   const handleSaveModalRoles = async () => {
-    if (!selectedTargetUser) return;
+    if (!selectedTargetUser || busy) return;
 
-    const updatePayload: any = {};
-    ROLE_LIST.forEach((r) => {
-      updatePayload[r.key] = !!modalRoles[r.key];
+    const changes: Record<string, boolean> = {};
+    const expected: Record<string, boolean> = {};
+    ROLE_LIST.forEach(r => {
+      if (canEdit(selectedTargetUser, r.key) && !!selectedTargetUser[r.key] !== !!modalRoles[r.key]) {
+        changes[r.key] = !!modalRoles[r.key];
+        expected[r.key] = !!selectedTargetUser[r.key];
+      }
     });
-
-    const { error } = await supabase
-      .from('profiles')
-      .update(updatePayload)
-      .eq('id', selectedTargetUser.id);
-
-    if (error) {
-      alert('権限の保存に失敗しました: ' + error.message);
-      return;
-    }
-
-    alert('権限を更新しました！');
-    setIsModalOpen(false);
-    fetchProfiles();
+    if (!Object.keys(changes).length) { setIsModalOpen(false); return; }
+    setBusy(true);
+    try {
+      await updatePermissions('update_roles', { profile_id:selectedTargetUser.id, changes, expected });
+      setIsModalOpen(false);
+      if (actor?.id === selectedTargetUser.id) { window.location.reload(); return; }
+      alert('権限を更新しました！');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '権限の保存に失敗しました。');
+      setIsModalOpen(false);
+    } finally { await fetchProfiles(); setBusy(false); }
   };
 
   return (
@@ -178,6 +165,7 @@ export default function RolesPage() {
           </div>
           <button
             onClick={handleOpenModal}
+            disabled={busy || loading || !actor}
             className="px-4 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-sm font-medium transition shadow-lg flex items-center gap-2 cursor-pointer shrink-0"
           >
             + 新規ロール付与
@@ -186,7 +174,7 @@ export default function RolesPage() {
 
         {/* テーブル表示部分（ヘッダー固定・中身だけスクロール） */}
         <div className="flex-1 border border-slate-800 rounded-xl bg-[#151c2c] shadow-xl flex flex-col overflow-hidden">
-          {loading ? (
+          {error ? (<div className="p-6 text-rose-400">{error}</div>) : loading ? (
             <div className="p-12 text-center text-sm text-slate-400">データを読み込み中...</div>
           ) : (
             <div className="flex-1 overflow-auto relative">
@@ -239,6 +227,7 @@ export default function RolesPage() {
                               <input
                                 type="checkbox"
                                 checked={isChecked}
+                                disabled={busy || !canEdit(p, role.key)}
                                 onChange={() => handleRoleToggle(p.id, role.key, isChecked)}
                                 className="w-4 h-4 accent-cyan-500 cursor-pointer"
                               />
@@ -348,6 +337,7 @@ export default function RolesPage() {
                           <input
                             type="checkbox"
                             checked={isChecked}
+                            disabled={busy || !canEdit(selectedTargetUser, role.key)}
                             onChange={() => handleModalRoleToggle(String(role.key))}
                             className="w-4 h-4 accent-cyan-500 cursor-pointer"
                           />
@@ -367,6 +357,7 @@ export default function RolesPage() {
                   </button>
                   <button
                     onClick={handleSaveModalRoles}
+                    disabled={busy}
                     className="px-5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-medium transition shadow cursor-pointer"
                   >
                     保存する
