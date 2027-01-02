@@ -20,7 +20,6 @@ interface ProfileItem {
   is_reserve_master: boolean;
   is_member: boolean;
   is_r4: boolean;
-  is_gen_manage: boolean;
   is_priority_reserve: boolean;
 }
 
@@ -37,7 +36,6 @@ const ROLE_LIST: RoleMeta[] = [
   { key: 'is_member_manager', label: 'メンバー管理' },
   { key: 'is_reserve_master', label: '官職予約' },
   { key: 'is_r4', label: 'R4' },
-  { key: 'is_gen_manage', label: 'GEN管理' },
   { key: 'is_priority_reserve', label: '官職優先予約者' },
 ];
 
@@ -85,7 +83,6 @@ export default function RolesPage() {
       p.is_member_manager ||
       p.is_reserve_master ||
       p.is_r4 ||
-      p.is_gen_manage ||
       p.is_priority_reserve;
     return hasAnySpecialRole;
   });

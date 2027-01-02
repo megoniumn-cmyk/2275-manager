@@ -129,7 +129,6 @@ export default function Navigation({ userRoles, userRole = 'member', allowedPath
           member_manager: 'MEMBER_MANAGER',
           reserve_master: 'RESERVE_MASTER',
           r4: 'R4',
-          gen_manage: 'GEN_MANAGE',
           priority_reserve: 'PRIORITY_RESERVE',
           member: 'MEMBER'
         };

@@ -60,7 +60,7 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
     let alive = true;
     setLoading(true);
     setHasPermission(false);
-    if (pathname === '/login' || pathname.startsWith('/login/')) {
+    if (pathname === '/login' || pathname.startsWith('/login/') || pathname === '/gen' || pathname.startsWith('/gen/')) {
       window.location.replace('/');
       return;
     }
